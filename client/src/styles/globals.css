@@ -1,0 +1,154 @@
+@import '@fontsource-variable/cairo';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Core Brand — Navy */
+  --color-navy: #122f4a;
+  --color-navy-dark: #0c2236;
+  --color-navy-light: #1d4568;
+  --color-navy-tint: #eaf0f6;
+
+  /* Core Brand — Gold */
+  --color-gold: #c9a227;
+  --color-gold-light: #e6c65c;
+  --color-gold-tint: #fcf6e3;
+
+  /* Backgrounds & Surfaces */
+  --color-bg-app: #f4f6f9;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f8fafc;
+
+  /* Typography Colors */
+  --color-text-primary: #0c2236;
+  --color-text-secondary: #475569;
+  --color-text-muted: #64748b;
+  --color-text-on-navy: #ffffff;
+  --color-text-on-gold: #0c2236;
+
+  /* Borders & Dividers */
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
+  --color-focus-ring: rgba(201, 162, 39, 0.45);
+
+  /* Semantic Feedback & Workflow Tokens */
+  --color-success-fg: #14532d;
+  --color-success-bg: #dcfce7;
+  --color-success-border: #86efac;
+  --color-success-solid: #15803d;
+
+  --color-warning-fg: #78350f;
+  --color-warning-bg: #fef3c7;
+  --color-warning-border: #fcd34d;
+  --color-warning-solid: #b45309;
+
+  --color-danger-fg: #7f1d1d;
+  --color-danger-bg: #fee2e2;
+  --color-danger-border: #fca5a5;
+  --color-danger-solid: #b91c1c;
+
+  --color-info-fg: #122f4a;
+  --color-info-bg: #e0ecf7;
+  --color-info-border: #93badc;
+  --color-info-solid: #1d4568;
+
+  --color-neutral-fg: #334155;
+  --color-neutral-bg: #f1f5f9;
+  --color-neutral-border: #cbd5e1;
+
+  /* Spacing & Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-pill: 9999px;
+
+  /* Elevation */
+  --shadow-card: 0 1px 3px rgba(12, 34, 54, 0.06), 0 1px 2px rgba(12, 34, 54, 0.04);
+  --shadow-card-hover: 0 6px 16px rgba(12, 34, 54, 0.09);
+  --shadow-topbar: 0 2px 8px rgba(12, 34, 54, 0.18);
+  --shadow-dock: 0 -2px 12px rgba(12, 34, 54, 0.22);
+  --shadow-modal: 0 20px 40px rgba(12, 34, 54, 0.24);
+}
+
+@layer base {
+  html,
+  body {
+    font-family: 'Cairo Variable', 'Cairo', sans-serif;
+    background-color: var(--color-bg-app);
+    color: var(--color-text-primary);
+    min-height: 100dvh;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Enforce zero letter-spacing so Arabic cursive ligatures never sever */
+  *,
+  *::before,
+  *::after {
+    letter-spacing: 0 !important;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  h1,
+  h2,
+  h3 {
+    line-height: 1.4;
+  }
+
+  @media (max-width: 767px) {
+    input,
+    select,
+    textarea {
+      font-size: 1rem;
+    }
+  }
+}
+
+.bidi-ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.rtl-mirror {
+  transform: scaleX(-1);
+}
+
+.qms-card {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding-inline: 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.table-scroll-x {
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}

@@ -1,0 +1,30 @@
+{
+  "name": "qms-accreditation-platform",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "engines": {
+    "node": ">=20.11.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "build": "npm run build --workspace=@qms/shared && npm run build --workspace=server && npm run build --workspace=client",
+    "dev:server": "npm run dev --workspace=server",
+    "dev:client": "npm run dev --workspace=client",
+    "typecheck": "npm run typecheck --workspace=@qms/shared && npm run typecheck --workspace=server && npm run typecheck --workspace=client",
+    "lint": "npm run lint --workspace=@qms/shared && npm run lint --workspace=server && npm run lint --workspace=client",
+    "test": "npm run test --workspace=@qms/shared && npm run test --workspace=server && npm run test --workspace=client",
+    "seed": "npm run seed --workspace=server"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "railway": "^3.19.1",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.74.0"
+  }
+}

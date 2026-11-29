@@ -1,0 +1,86 @@
+import { z } from 'zod';
+import {
+  EVENT_PRIORITY_VALUES,
+  SUBMISSION_STATUS_VALUES,
+  SUBMISSION_TARGET_TYPE_VALUES,
+} from '../enums/index.js';
+import {
+  booleanQueryParamSchema,
+  emptyStringToNull,
+  objectIdSchema,
+  optionalNoteTextSchema,
+  paginationQuerySchema,
+} from './common.schema.js';
+
+const submissionStatusEnum = z.enum(SUBMISSION_STATUS_VALUES, {
+  errorMap: () => ({ message: 'حالة التسليم المختارة غير صالحة.' }),
+});
+
+const submissionTargetTypeEnum = z.enum(SUBMISSION_TARGET_TYPE_VALUES, {
+  errorMap: () => ({ message: 'نوع الجهة المستهدفة غير صالح.' }),
+});
+
+const eventPriorityEnum = z.enum(EVENT_PRIORITY_VALUES, {
+  errorMap: () => ({ message: 'مستوى الأولوية المختار غير صالح.' }),
+});
+
+export const uploadVersionMetadataSchema = z.object({
+  uploadNoteAr: optionalNoteTextSchema,
+});
+
+export const assignReviewerSchema = z.object({
+  reviewerId: objectIdSchema,
+  noteAr: optionalNoteTextSchema,
+});
+
+export const transitionSubmissionStatusSchema = z.object({
+  toStatus: submissionStatusEnum,
+  noteAr: z.preprocess(
+    emptyStringToNull,
+    z
+      .string()
+      .trim()
+      .min(2, 'الملاحظة التوضيحية يجب أن لا تقل عن حرفين.')
+      .max(4000, 'الملاحظة التوضيحية يجب ألا تتجاوز 4000 حرف.')
+      .nullable()
+      .optional(),
+  ),
+  expectedCurrentStatus: submissionStatusEnum.optional(),
+});
+
+export const createSubmissionNoteSchema = z.object({
+  contentAr: z
+    .string({ required_error: 'نص الملاحظة مطلوب.' })
+    .trim()
+    .min(2, 'نص الملاحظة يجب أن لا يقل عن حرفين.')
+    .max(4000, 'نص الملاحظة يجب ألا يتجاوز 4000 حرف.'),
+  linkedVersionNumber: z.coerce
+    .number({ invalid_type_error: 'رقم الإصدار المرتبط غير صالح.' })
+    .int('رقم الإصدار المرتبط يجب أن يكون عدداً صحيحاً.')
+    .min(1, 'رقم الإصدار المرتبط يجب أن يبدأ من 1.')
+    .nullable()
+    .optional(),
+});
+
+export const submissionListQuerySchema = paginationQuerySchema.extend({
+  eventId: objectIdSchema.optional(),
+  facultyId: objectIdSchema.optional(),
+  programId: objectIdSchema.optional(),
+  targetType: submissionTargetTypeEnum.optional(),
+  status: submissionStatusEnum.optional(),
+  priority: eventPriorityEnum.optional(),
+  isOverdue: booleanQueryParamSchema('التأخير'),
+  requiresReviewerReassignment: booleanQueryParamSchema('إعادة التوجيه'),
+});
+
+export type UploadVersionMetadataInput = z.infer<
+  typeof uploadVersionMetadataSchema
+>;
+export type AssignReviewerInput = z.infer<typeof assignReviewerSchema>;
+export type TransitionSubmissionStatusInput = z.infer<
+  typeof transitionSubmissionStatusSchema
+>;
+export type CreateSubmissionNoteInput = z.infer<
+  typeof createSubmissionNoteSchema
+>;
+export type SubmissionListQuery = z.infer<typeof submissionListQuerySchema>;
