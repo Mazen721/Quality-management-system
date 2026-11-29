@@ -9,7 +9,11 @@ import {
   EVENT_PRIORITY_VALUES,
   EVENT_SCOPE_VALUES,
   EVENT_SCOPES,
+  type AllowedFileFormat,
+  type EventPriority,
   type EventScope,
+  type SubmissionStatus,
+  type SubmissionTargetType,
 } from '../enums/index.js';
 import {
   booleanQueryParamSchema,
@@ -151,8 +155,31 @@ export const createEventSchema = eventBaseObjectSchema.superRefine(
   },
 );
 
+const eventUpdateFields = {
+  titleAr: eventBaseFields.titleAr,
+  documentCategoryAr: eventBaseFields.documentCategoryAr,
+  descriptionAr: eventBaseFields.descriptionAr,
+  dueDate: eventBaseFields.dueDate,
+  priority: eventPriorityEnum,
+  scope: eventScopeEnum,
+  targetFacultyId: optionalNullableObjectIdSchema,
+  targetProgramId: optionalNullableObjectIdSchema,
+  allowedFormats: z
+    .array(allowedFormatEnum)
+    .min(1, 'يجب تحديد صيغة ملف مسموحة واحدة على الأقل.'),
+  maxFileSizeMb: z.coerce
+    .number({ invalid_type_error: 'الحد الأقصى لحجم الملف يجب أن يكون رقماً.' })
+    .int('الحد الأقصى لحجم الملف يجب أن يكون عدداً صحيحاً.')
+    .min(MIN_FILE_SIZE_MB, 'الحد الأدنى لحجم الملف المسموح هو 1 ميجابايت.')
+    .max(
+      ALLOWED_MAX_FILE_SIZE_MB,
+      'الحد الأقصى لحجم الملف المسموح في المنصة هو 25 ميجابايت.',
+    ),
+  standardRef: standardRefSchema,
+};
+
 export const updateEventSchema = z
-  .object(eventBaseFields)
+  .object(eventUpdateFields)
   .partial()
   .refine((payload) => Object.keys(payload).length > 0, {
     message: 'يجب إرسال حقل واحد على الأقل للتحديث.',
@@ -207,3 +234,90 @@ export type UpdateEventVisibilityInput = z.infer<
 >;
 export type UpdateEventClosureInput = z.infer<typeof updateEventClosureSchema>;
 export type EventListQuery = z.infer<typeof eventListQuerySchema>;
+
+export type StandardRefDto = z.infer<typeof standardRefSchema>;
+
+export interface EventTargetFacultySummaryDto {
+  id: string;
+  nameAr: string;
+  code: string;
+  isActive: boolean;
+}
+
+export interface EventTargetProgramSummaryDto {
+  id: string;
+  facultyId: string;
+  nameAr: string;
+  code: string;
+  isActive: boolean;
+}
+
+export interface EventProgressSummaryDto {
+  totalSlots: number;
+  requiredCount: number;
+  uploadedReadyCount: number;
+  underReviewCount: number;
+  reviewedCount: number;
+  needsModificationCount: number;
+  rejectedCount: number;
+  cancelledCount: number;
+  finallyApprovedCount: number;
+  overdueCount: number;
+  completionRate: number;
+}
+
+export interface EventDto {
+  id: string;
+  titleAr: string;
+  documentCategoryAr: string;
+  descriptionAr: string;
+  dueDate: string;
+  isOverdue: boolean;
+  priority: EventPriority;
+  scope: EventScope;
+  targetFacultyId: string | null;
+  targetFaculty: EventTargetFacultySummaryDto | null;
+  targetProgramId: string | null;
+  targetProgram: EventTargetProgramSummaryDto | null;
+  allowedFormats: AllowedFileFormat[];
+  maxFileSizeMb: number;
+  isVisibleToUnits: boolean;
+  hasBeenPublished: boolean;
+  firstPublishedAt: string | null;
+  isClosed: boolean;
+  closedAt: string | null;
+  closedById: string | null;
+  standardRef: StandardRefDto | null;
+  createdById: string;
+  progress: EventProgressSummaryDto;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EventSubmissionSlotDto {
+  id: string;
+  eventId: string;
+  targetType: SubmissionTargetType;
+  facultyId: string;
+  facultyNameAr: string;
+  facultyCode: string;
+  programId: string | null;
+  programNameAr: string | null;
+  programCode: string | null;
+  status: SubmissionStatus;
+  isOverdue: boolean;
+  currentVersionNumber: number;
+  assignedReviewerId: string | null;
+  requiresReviewerReassignment: boolean;
+  lastUploadedAt: string | null;
+  updatedAt: string;
+}
+
+export interface EventDetailDto extends EventDto {
+  submissions: EventSubmissionSlotDto[];
+}
+
+export interface SyncTargetsResultDto {
+  addedCount: number;
+  event: EventDetailDto;
+}

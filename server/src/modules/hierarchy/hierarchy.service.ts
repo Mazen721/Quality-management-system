@@ -16,7 +16,9 @@ import type { AuthenticatedActor } from '../../middlewares/auth.middleware.js';
 import { buildScopeFilter } from '../../middlewares/rbac.middleware.js';
 import { buildPaginationMeta, type PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
+import { escapeRegex } from '../../utils/regex.js';
 import { AuditService, toAuditActor } from '../audit/audit.service.js';
+import { EventsService } from '../events/events.service.js';
 import {
   FacultyModel,
   type FacultyDocument,
@@ -82,10 +84,6 @@ function mapProgramToDto(doc: ProgramRaw | ProgramDocument): ProgramDto {
   };
 }
 
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 export class HierarchyService {
   static async listFaculties(
     actor: AuthenticatedActor,
@@ -144,6 +142,8 @@ export class HierarchyService {
     });
 
     const dto = mapFacultyToDto(created);
+    await EventsService.syncNeverPublishedDraftEvents();
+
     await AuditService.record({
       actor: toAuditActor(actor),
       action: 'FACULTY_CREATED',
@@ -183,6 +183,9 @@ export class HierarchyService {
     if (input.isActive !== undefined) faculty.isActive = input.isActive;
 
     await faculty.save();
+    if (input.isActive !== undefined) {
+      await EventsService.syncNeverPublishedDraftEvents();
+    }
     const afterDto = mapFacultyToDto(faculty);
 
     await AuditService.record({
@@ -299,6 +302,7 @@ export class HierarchyService {
       .lean<ProgramRaw | null>();
 
     const dto = mapProgramToDto(populated ?? created);
+    await EventsService.syncNeverPublishedDraftEvents();
 
     await AuditService.record({
       actor: toAuditActor(actor),
@@ -339,6 +343,9 @@ export class HierarchyService {
     if (input.isActive !== undefined) program.isActive = input.isActive;
 
     await program.save();
+    if (input.isActive !== undefined) {
+      await EventsService.syncNeverPublishedDraftEvents();
+    }
 
     const populated = await ProgramModel.findById(program._id)
       .populate('facultyId', 'nameAr code isActive')

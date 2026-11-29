@@ -16,13 +16,27 @@ import { AuthContext, type AuthContextValue } from './useAuth';
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUserDto | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
+  const [sessionNoticeAr, setSessionNoticeAr] = useState<string | null>(null);
 
   const clearSession = useCallback(() => {
     setAccessToken(null);
     setUser(null);
   }, []);
 
+  const revokeSessionLocally = useCallback(
+    (reasonAr: string) => {
+      setSessionNoticeAr(reasonAr);
+      clearSession();
+    },
+    [clearSession],
+  );
+
+  const clearSessionNotice = useCallback(() => {
+    setSessionNoticeAr(null);
+  }, []);
+
   const applySession = useCallback((session: LoginResponseDto) => {
+    setSessionNoticeAr(null);
     setAccessToken(session.accessToken);
     setUser(session.user);
   }, []);
@@ -106,18 +120,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       isBootstrapping,
+      sessionNoticeAr,
       login,
       demoLogin,
       logout,
+      revokeSessionLocally,
+      clearSessionNotice,
       applySession,
       refreshProfile,
     }),
     [
       user,
       isBootstrapping,
+      sessionNoticeAr,
       login,
       demoLogin,
       logout,
+      revokeSessionLocally,
+      clearSessionNotice,
       applySession,
       refreshProfile,
     ],

@@ -117,6 +117,7 @@
   direction: ltr;
   unicode-bidi: isolate;
   display: inline-block;
+  max-width: 100%;
 }
 
 .tabular-nums {

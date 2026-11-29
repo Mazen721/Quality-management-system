@@ -1,47 +1,89 @@
 import type { Request } from 'express';
-import type { Types } from 'mongoose';
-import type { PolymorphicEntityType, UserRole } from '@qms/shared';
-import { AuditLogModel } from './audit-log.model.js';
+import mongoose, { type Types } from 'mongoose';
+import {
+  POLYMORPHIC_ENTITY_LABELS_AR,
+  USER_ROLE_LABELS_AR,
+  type AuditLogDto,
+  type AuditLogListQuery,
+  type PolymorphicEntityType,
+  type UserRole,
+} from '@qms/shared';
+import type { AuthenticatedActor } from '../../middlewares/auth.middleware.js';
+import {
+  buildPaginationMeta,
+  type PaginationMeta,
+} from '../../utils/api-response.js';
+import { escapeRegex } from '../../utils/regex.js';
+import { ExcelReportBuilder } from '../reports/excel-report.builder.js';
+import { PdfReportRenderer } from '../reports/pdf-report.renderer.js';
+import { formatReportDate, normalizeEndOfDay } from '../reports/report-types.js';
+import { AuditLogModel, type AuditLogRaw } from './audit-log.model.js';
 
-const SENSITIVE_KEYS = new Set([
-  'password',
-  'passwordhash',
-  'currentpassword',
-  'newpassword',
-  'refreshtoken',
-  'refreshtokenhash',
-  'accesstoken',
-  'token',
-]);
+const REDACTED_VALUE = '[REDACTED]';
 
-function sanitizeAuditValue(value: unknown, depth = 0): unknown {
+function isSensitiveAuditKey(key: string): boolean {
+  const normalized = key.toLowerCase().replace(/[-_]/g, '');
+  if (
+    normalized === 'token' ||
+    normalized.endsWith('token') ||
+    normalized.endsWith('tokenhash')
+  ) {
+    return true;
+  }
+  return (
+    normalized.includes('password') ||
+    normalized.includes('secret') ||
+    normalized.includes('apikey') ||
+    normalized.includes('privatekey') ||
+    normalized === 'authorization' ||
+    normalized === 'cookie' ||
+    normalized === 'setcookie' ||
+    normalized === 'smtppass'
+  );
+}
+
+function sanitizeAuditValue(
+  value: unknown,
+  depth = 0,
+  seen = new WeakSet<object>(),
+): unknown {
   if (depth > 5 || value === null || value === undefined) {
     return value ?? null;
   }
   if (value instanceof Date) {
     return value.toISOString();
   }
+  if (typeof value !== 'object') {
+    return value;
+  }
+  if (seen.has(value)) {
+    return '[CIRCULAR]';
+  }
+  seen.add(value);
+
   if (Array.isArray(value)) {
-    return value.map((entry) => sanitizeAuditValue(entry, depth + 1));
+    return value.map((entry) => sanitizeAuditValue(entry, depth + 1, seen));
   }
-  if (typeof value === 'object') {
-    const obj = value as Record<string, unknown>;
-    if (typeof obj.toHexString === 'function') {
-      return (obj.toHexString as () => string)();
-    }
-    const sanitized: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(obj)) {
-      if (SENSITIVE_KEYS.has(key.toLowerCase())) {
-        continue;
-      }
-      sanitized[key] = sanitizeAuditValue(entry, depth + 1);
-    }
-    return sanitized;
+
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.toHexString === 'function') {
+    return (obj.toHexString as () => string)();
   }
-  return value;
+  const plainObj =
+    typeof obj.toObject === 'function'
+      ? (obj.toObject() as Record<string, unknown>)
+      : obj;
+
+  const sanitized: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(plainObj)) {
+    sanitized[key] = isSensitiveAuditKey(key)
+      ? REDACTED_VALUE
+      : sanitizeAuditValue(entry, depth + 1, seen);
+  }
+  return sanitized;
 }
 
-function sanitizeStateSnapshot(
+export function sanitizeStateSnapshot(
   state: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> | null {
   if (!state) return null;
@@ -121,4 +163,130 @@ export class AuditService {
       userAgent,
     });
   }
+
+  static async listAuditLogs(
+    query: AuditLogListQuery,
+  ): Promise<{ items: AuditLogDto[]; meta: PaginationMeta }> {
+    const filter = buildAuditFilter(query);
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const skip = (page - 1) * limit;
+
+    const [docs, total] = await Promise.all([
+      AuditLogModel.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean<AuditLogRaw[]>(),
+      AuditLogModel.countDocuments(filter),
+    ]);
+
+    return {
+      items: docs.map(mapAuditLogToDto),
+      meta: buildPaginationMeta(page, limit, total),
+    };
+  }
+
+  static async exportAuditLogs(
+    actor: AuthenticatedActor,
+    query: AuditLogListQuery,
+    format: 'excel' | 'pdf',
+  ): Promise<Buffer> {
+    const filter = buildAuditFilter(query);
+    const docs = await AuditLogModel.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(500)
+      .lean<AuditLogRaw[]>();
+
+    const payload = {
+      titleAr: 'سجل التدقيق المؤسسي غير القابل للتعديل',
+      filterSummaryAr: buildAuditFilterSummaryAr(query),
+      generatedByAr: `${actor.fullNameAr} (${actor.jobTitleAr})`,
+      generatedAt: new Date(),
+      rows: docs.map(mapAuditLogToDto),
+    };
+
+    return format === 'excel'
+      ? ExcelReportBuilder.buildAuditLogsWorkbook(payload)
+      : PdfReportRenderer.renderAuditLogsPdf(payload);
+  }
+}
+
+function buildAuditFilter(query: AuditLogListQuery): Record<string, unknown> {
+  const filter: Record<string, unknown> = {};
+
+  if (query.actorId) {
+    filter.actorId = new mongoose.Types.ObjectId(query.actorId);
+  }
+  if (query.actorSearch) {
+    const regex = new RegExp(escapeRegex(query.actorSearch), 'i');
+    filter.$or = [{ actorNameAr: regex }, { actorEmail: regex }];
+  }
+  if (query.actorRole) {
+    filter.actorRole = query.actorRole;
+  }
+  if (query.actorJobTitleAr) {
+    filter.actorJobTitleAr = query.actorJobTitleAr;
+  }
+  if (query.action) {
+    filter.action = new RegExp(escapeRegex(query.action), 'i');
+  }
+  if (query.entityType) {
+    filter.entityType = query.entityType;
+  }
+  if (query.entityId) {
+    filter.entityId = query.entityId;
+  }
+  if (query.facultyId) {
+    filter.facultyId = new mongoose.Types.ObjectId(query.facultyId);
+  }
+  if (query.fromDate || query.toDate) {
+    const range: Record<string, Date> = {};
+    if (query.fromDate) range.$gte = query.fromDate;
+    if (query.toDate) range.$lte = normalizeEndOfDay(query.toDate);
+    filter.createdAt = range;
+  }
+
+  return filter;
+}
+
+function buildAuditFilterSummaryAr(query: AuditLogListQuery): string {
+  const parts: string[] = [];
+  if (query.actorSearch) parts.push(`المنفذ: ${query.actorSearch}`);
+  if (query.actorRole) {
+    const label =
+      query.actorRole === 'ANONYMOUS'
+        ? 'مستخدم غير مسجل'
+        : USER_ROLE_LABELS_AR[query.actorRole];
+    parts.push(`الدور: ${label}`);
+  }
+  if (query.actorJobTitleAr) parts.push(`المسمى: ${query.actorJobTitleAr}`);
+  if (query.action) parts.push(`الإجراء: ${query.action}`);
+  if (query.entityType) {
+    parts.push(`الكيان: ${POLYMORPHIC_ENTITY_LABELS_AR[query.entityType]}`);
+  }
+  if (query.fromDate) parts.push(`من: ${formatReportDate(query.fromDate)}`);
+  if (query.toDate) parts.push(`إلى: ${formatReportDate(query.toDate)}`);
+  return parts.length > 0 ? parts.join(' | ') : 'جميع القيود التوثيقية';
+}
+
+function mapAuditLogToDto(doc: AuditLogRaw): AuditLogDto {
+  return {
+    id: doc._id.toHexString(),
+    actorId: doc.actorId ? doc.actorId.toHexString() : null,
+    actorEmail: doc.actorEmail ?? null,
+    actorNameAr: doc.actorNameAr,
+    actorRole: doc.actorRole as UserRole | 'ANONYMOUS',
+    actorJobTitleAr: doc.actorJobTitleAr,
+    action: doc.action,
+    summaryAr: doc.summaryAr,
+    entityType: doc.entityType as PolymorphicEntityType,
+    entityId: doc.entityId,
+    facultyId: doc.facultyId ? doc.facultyId.toHexString() : null,
+    beforeState: (doc.beforeState as Record<string, unknown> | null) ?? null,
+    afterState: (doc.afterState as Record<string, unknown> | null) ?? null,
+    ipAddress: doc.ipAddress,
+    userAgent: doc.userAgent,
+    createdAt: doc.createdAt.toISOString(),
+  };
 }

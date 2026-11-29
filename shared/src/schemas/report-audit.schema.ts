@@ -5,6 +5,15 @@ import {
   SUBMISSION_STATUS_VALUES,
   USER_JOB_TITLE_AR_VALUES,
   USER_ROLE_VALUES,
+  type EmailDeliveryStatus,
+  type EventPriority,
+  type EventScope,
+  type NotificationType,
+  type PolymorphicEntityType,
+  type SubmissionNoteType,
+  type SubmissionStatus,
+  type SubmissionTargetType,
+  type UserRole,
 } from '../enums/index.js';
 import {
   booleanQueryParamSchema,
@@ -21,6 +30,14 @@ export const dashboardVisibilityQuerySchema = z.object({
       }),
     })
     .default('published'),
+});
+
+export const facultyDashboardParamsSchema = z.object({
+  facultyId: objectIdSchema,
+});
+
+export const programDashboardParamsSchema = z.object({
+  programId: objectIdSchema,
 });
 
 export const reportFilterQuerySchema = z.object({
@@ -48,12 +65,18 @@ export const reportFilterQuerySchema = z.object({
       errorMap: () => ({ message: 'الأولوية في التصفية غير صالحة.' }),
     })
     .optional(),
-  fromDate: z.coerce
-    .date({ invalid_type_error: 'صيغة تاريخ البداية غير صالحة.' })
-    .optional(),
-  toDate: z.coerce
-    .date({ invalid_type_error: 'صيغة تاريخ النهاية غير صالحة.' })
-    .optional(),
+  fromDate: z.preprocess(
+    emptyStringToUndefined,
+    z.coerce
+      .date({ invalid_type_error: 'صيغة تاريخ البداية غير صالحة.' })
+      .optional(),
+  ),
+  toDate: z.preprocess(
+    emptyStringToUndefined,
+    z.coerce
+      .date({ invalid_type_error: 'صيغة تاريخ النهاية غير صالحة.' })
+      .optional(),
+  ),
 });
 
 export const auditLogListQuerySchema = paginationQuerySchema.extend({
@@ -86,12 +109,18 @@ export const auditLogListQuerySchema = paginationQuerySchema.extend({
     z.string().trim().max(80).optional(),
   ),
   facultyId: objectIdSchema.optional(),
-  fromDate: z.coerce
-    .date({ invalid_type_error: 'صيغة تاريخ البداية غير صالحة.' })
-    .optional(),
-  toDate: z.coerce
-    .date({ invalid_type_error: 'صيغة تاريخ النهاية غير صالحة.' })
-    .optional(),
+  fromDate: z.preprocess(
+    emptyStringToUndefined,
+    z.coerce
+      .date({ invalid_type_error: 'صيغة تاريخ البداية غير صالحة.' })
+      .optional(),
+  ),
+  toDate: z.preprocess(
+    emptyStringToUndefined,
+    z.coerce
+      .date({ invalid_type_error: 'صيغة تاريخ النهاية غير صالحة.' })
+      .optional(),
+  ),
 });
 
 export const auditExportFormatParamSchema = z.object({
@@ -106,6 +135,8 @@ export const notificationsListQuerySchema = paginationQuerySchema.extend({
   unreadOnly: booleanQueryParamSchema('الإشعارات غير المقروءة'),
 });
 
+export type DashboardVisibilityMode = 'published' | 'staged';
+
 export type DashboardVisibilityQuery = z.infer<
   typeof dashboardVisibilityQuerySchema
 >;
@@ -117,3 +148,212 @@ export type AuditExportFormatParam = z.infer<
 export type NotificationsListQuery = z.infer<
   typeof notificationsListQuerySchema
 >;
+
+export interface DashboardSummaryCountsDto {
+  totalSlots: number;
+  activeSlots: number;
+  requiredCount: number;
+  uploadedReadyCount: number;
+  underReviewCount: number;
+  reviewedCount: number;
+  needsModificationCount: number;
+  rejectedCount: number;
+  cancelledCount: number;
+  finallyApprovedCount: number;
+  overdueCount: number;
+  completionRate: number;
+}
+
+export interface DashboardSpotlightEventDto {
+  id: string;
+  titleAr: string;
+  documentCategoryAr: string;
+  dueDate: string;
+  priority: EventPriority;
+  scope: EventScope;
+  isVisibleToUnits: boolean;
+  isClosed: boolean;
+  isOverdue: boolean;
+  totalSlots: number;
+  finallyApprovedCount: number;
+  overdueCount: number;
+  completionRate: number;
+}
+
+export interface FacultyComparisonRowDto {
+  facultyId: string;
+  nameAr: string;
+  code: string;
+  isActive: boolean;
+  totalSlots: number;
+  activeSlots: number;
+  uploadedOrInReview: number;
+  bottlenecksCount: number;
+  finallyApprovedCount: number;
+  overdueCount: number;
+  completionRate: number;
+}
+
+export interface UniversityDashboardDto {
+  visibilityMode: DashboardVisibilityMode;
+  summary: DashboardSummaryCountsDto;
+  urgentOverdueEvents: DashboardSpotlightEventDto[];
+  facultyComparison: FacultyComparisonRowDto[];
+}
+
+export interface ProgramComparisonRowDto {
+  programId: string;
+  nameAr: string;
+  code: string;
+  degreeTypeAr: string;
+  isActive: boolean;
+  totalSlots: number;
+  activeSlots: number;
+  uploadedOrInReview: number;
+  bottlenecksCount: number;
+  finallyApprovedCount: number;
+  overdueCount: number;
+  readinessScore: number;
+}
+
+export interface DashboardPendingSubmissionDto {
+  submissionId: string;
+  eventId: string;
+  eventTitleAr: string;
+  documentCategoryAr: string;
+  targetType: SubmissionTargetType;
+  programId: string | null;
+  programNameAr: string | null;
+  status: SubmissionStatus;
+  priority: EventPriority;
+  dueDate: string;
+  isOverdue: boolean;
+  currentVersionNumber: number;
+  updatedAt: string;
+}
+
+export interface DashboardRecentNoteDto {
+  id: string;
+  submissionId: string;
+  eventId: string;
+  eventTitleAr: string;
+  targetType: SubmissionTargetType;
+  programNameAr: string | null;
+  noteType: SubmissionNoteType;
+  eventSummaryAr: string;
+  contentAr: string | null;
+  authorNameAr: string;
+  authorJobTitleAr: string;
+  fromStatus: SubmissionStatus | null;
+  toStatus: SubmissionStatus | null;
+  createdAt: string;
+}
+
+export interface FacultyDashboardDto {
+  visibilityMode: DashboardVisibilityMode;
+  faculty: {
+    id: string;
+    nameAr: string;
+    code: string;
+    isActive: boolean;
+  };
+  combinedSummary: DashboardSummaryCountsDto;
+  facultyLevelSummary: DashboardSummaryCountsDto;
+  programLevelSummary: DashboardSummaryCountsDto;
+  programComparison: ProgramComparisonRowDto[];
+  pendingActionItems: DashboardPendingSubmissionDto[];
+  recentNotes: DashboardRecentNoteDto[];
+}
+
+export interface ProgramDocumentMatrixRowDto {
+  submissionId: string;
+  eventId: string;
+  eventTitleAr: string;
+  documentCategoryAr: string;
+  priority: EventPriority;
+  dueDate: string;
+  isVisibleToUnits: boolean;
+  isClosed: boolean;
+  isOverdue: boolean;
+  status: SubmissionStatus;
+  currentVersionNumber: number;
+  lastUploadedAt: string | null;
+  reviewedAt: string | null;
+  finallyApprovedAt: string | null;
+  requiresReviewerReassignment: boolean;
+  assignedReviewer: {
+    id: string;
+    fullNameAr: string;
+    isActive: boolean;
+  } | null;
+}
+
+export interface ProgramDashboardDto {
+  visibilityMode: DashboardVisibilityMode;
+  program: {
+    id: string;
+    facultyId: string;
+    facultyNameAr: string;
+    facultyCode: string;
+    nameAr: string;
+    code: string;
+    degreeTypeAr: string;
+    isActive: boolean;
+  };
+  readinessScore: number;
+  summary: DashboardSummaryCountsDto;
+  documentMatrix: ProgramDocumentMatrixRowDto[];
+}
+
+export interface AuditLogDto {
+  id: string;
+  actorId: string | null;
+  actorEmail: string | null;
+  actorNameAr: string;
+  actorRole: UserRole | 'ANONYMOUS';
+  actorJobTitleAr: string;
+  action: string;
+  summaryAr: string;
+  entityType: PolymorphicEntityType;
+  entityId: string;
+  facultyId: string | null;
+  beforeState: Record<string, unknown> | null;
+  afterState: Record<string, unknown> | null;
+  ipAddress: string;
+  userAgent: string;
+  createdAt: string;
+}
+
+export interface NotificationDto {
+  id: string;
+  recipientUserId: string;
+  type: NotificationType;
+  titleAr: string;
+  bodyAr: string;
+  entityType: PolymorphicEntityType;
+  entityId: string;
+  eventId: string | null;
+  submissionId: string | null;
+  actionPath: string;
+  isRead: boolean;
+  readAt: string | null;
+  emailStatus: EmailDeliveryStatus;
+  emailError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NotificationsListDto {
+  items: NotificationDto[];
+  unreadCount: number;
+}
+
+export interface MarkNotificationReadDto {
+  notification: NotificationDto;
+  unreadCount: number;
+}
+
+export interface MarkAllNotificationsReadDto {
+  modifiedCount: number;
+  unreadCount: number;
+}

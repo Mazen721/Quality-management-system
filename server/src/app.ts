@@ -5,11 +5,18 @@ import helmet from 'helmet';
 import { getDatabaseHealthState } from './config/db.js';
 import { loadEnv, type ServerEnv } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
+import { authRateLimiter } from './middlewares/rateLimiter.js';
+import { auditRouter } from './modules/audit/audit.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
+import { dashboardsRouter } from './modules/dashboards/dashboards.routes.js';
+import { eventsRouter } from './modules/events/events.routes.js';
 import {
   facultiesRouter,
   programsRouter,
 } from './modules/hierarchy/hierarchy.routes.js';
+import { notificationsRouter } from './modules/notifications/notifications.routes.js';
+import { reportsRouter } from './modules/reports/reports.routes.js';
+import { submissionsRouter } from './modules/submissions/submissions.routes.js';
 import { usersRouter } from './modules/users/users.routes.js';
 import { sendSuccess } from './utils/api-response.js';
 
@@ -36,10 +43,16 @@ export function createApp(env: ServerEnv = loadEnv()): Express {
     });
   });
 
-  app.use('/api/auth', authRouter);
+  app.use('/api/auth', authRateLimiter, authRouter);
   app.use('/api/users', usersRouter);
   app.use('/api/faculties', facultiesRouter);
   app.use('/api/programs', programsRouter);
+  app.use('/api/events', eventsRouter);
+  app.use('/api/submissions', submissionsRouter);
+  app.use('/api/notifications', notificationsRouter);
+  app.use('/api/dashboards', dashboardsRouter);
+  app.use('/api/reports', reportsRouter);
+  app.use('/api/audit-logs', auditRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

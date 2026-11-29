@@ -50,6 +50,21 @@ export const errorHandler: ErrorRequestHandler = (
   if (
     typeof err === 'object' &&
     err !== null &&
+    ('type' in err || 'status' in err) &&
+    ((err as { type?: string }).type === 'entity.too.large' ||
+      (err as { status?: number }).status === 413)
+  ) {
+    sendError(res, {
+      statusCode: 413,
+      code: API_ERROR_CODES.VALIDATION_ERROR,
+      messageAr: 'حجم بيانات الطلب يتجاوز الحد الأقصى المسموح به.',
+    });
+    return;
+  }
+
+  if (
+    typeof err === 'object' &&
+    err !== null &&
     'code' in err &&
     (err as { code?: number }).code === 11000
   ) {

@@ -4,9 +4,12 @@ import type { AuthUserDto, LoginInput, LoginResponseDto } from '@qms/shared';
 export interface AuthContextValue {
   user: AuthUserDto | null;
   isBootstrapping: boolean;
+  sessionNoticeAr: string | null;
   login: (input: LoginInput) => Promise<AuthUserDto>;
   demoLogin: (email: string) => Promise<AuthUserDto>;
   logout: () => Promise<void>;
+  revokeSessionLocally: (reasonAr: string) => void;
+  clearSessionNotice: () => void;
   applySession: (session: LoginResponseDto) => void;
   refreshProfile: () => Promise<void>;
 }

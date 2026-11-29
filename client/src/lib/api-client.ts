@@ -49,20 +49,41 @@ const API_BASE_URL =
 let inMemoryAccessToken: string | null = null;
 let refreshPromise: Promise<string | null> | null = null;
 let sessionExpiredHandler: (() => void) | null = null;
+const accessTokenListeners = new Set<(token: string | null) => void>();
+
+function notifyAccessTokenListeners(token: string | null): void {
+  for (const listener of accessTokenListeners) {
+    listener(token);
+  }
+}
+
+export function subscribeAccessTokenChange(
+  listener: (token: string | null) => void,
+): () => void {
+  accessTokenListeners.add(listener);
+  return () => {
+    accessTokenListeners.delete(listener);
+  };
+}
 
 export function setAccessToken(token: string | null): void {
   inMemoryAccessToken = token;
+  notifyAccessTokenListeners(token);
 }
 
 export function getAccessToken(): string | null {
   return inMemoryAccessToken;
 }
 
+export function getApiBaseUrl(): string {
+  return API_BASE_URL;
+}
+
 export function registerSessionExpiredHandler(handler: () => void): void {
   sessionExpiredHandler = handler;
 }
 
-async function refreshAccessToken(): Promise<string | null> {
+export async function refreshAccessToken(): Promise<string | null> {
   if (refreshPromise) {
     return refreshPromise;
   }
@@ -74,16 +95,16 @@ async function refreshAccessToken(): Promise<string | null> {
         credentials: 'include',
       });
       if (!response.ok) {
-        inMemoryAccessToken = null;
+        setAccessToken(null);
         return null;
       }
       const json = (await response.json()) as ApiSuccessResponse<{
         accessToken: string;
       }>;
-      inMemoryAccessToken = json.data.accessToken;
+      setAccessToken(json.data.accessToken);
       return inMemoryAccessToken;
     } catch {
-      inMemoryAccessToken = null;
+      setAccessToken(null);
       return null;
     } finally {
       refreshPromise = null;
@@ -173,4 +194,38 @@ export async function apiRequest<T>(
   }
 
   return (await response.json()) as ApiSuccessResponse<T>;
+}
+
+export async function apiFetchBlob(path: string): Promise<Blob> {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const headers = new Headers();
+  if (inMemoryAccessToken) {
+    headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
+  }
+
+  let response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  });
+
+  if (response.status === 401) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      headers.set('Authorization', `Bearer ${refreshed}`);
+      response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+      });
+    } else {
+      sessionExpiredHandler?.();
+    }
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
+  return response.blob();
 }

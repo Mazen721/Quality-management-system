@@ -10,6 +10,7 @@ import {
   demoLoginSchema,
   passwordPolicySchema,
   reportFilterQuerySchema,
+  updateEventSchema,
   uploadVersionMetadataSchema,
   auditLogListQuerySchema,
 } from '../index.js';
@@ -105,6 +106,21 @@ describe('shared Zod schemas & Arabic error contracts', () => {
       maxFileSizeMb: 1,
     });
     expect(validSingleProgram.success).toBe(true);
+  });
+
+  it('updateEventSchema preserves omitted fields as undefined without injecting defaults', () => {
+    const parsed = updateEventSchema.safeParse({
+      titleAr: 'عنوان محدث للحدث التجريبي',
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.titleAr).toBe('عنوان محدث للحدث التجريبي');
+      expect(parsed.data.priority).toBeUndefined();
+      expect(parsed.data.allowedFormats).toBeUndefined();
+      expect(parsed.data.maxFileSizeMb).toBeUndefined();
+      expect(parsed.data.targetFacultyId).toBeUndefined();
+      expect(parsed.data.targetProgramId).toBeUndefined();
+    }
   });
 
   it('uploadVersionMetadataSchema normalizes empty note to null and rejects single-char note', () => {

@@ -23,6 +23,7 @@ export interface AppShellProps {
   pageTitleAr: string;
   user?: ShellUserSummary | null;
   unreadNotificationsCount?: number;
+  renderNotificationTrigger?: (compact: boolean) => ReactNode;
   onOpenNotifications?: () => void;
   onChangePassword?: () => void;
   onLogout?: () => void;
@@ -76,6 +77,7 @@ function DesktopTopBar({
   navItems,
   user,
   unreadCount,
+  renderNotificationTrigger,
   onOpenNotifications,
   onOpenMoreSheet,
 }: {
@@ -83,6 +85,7 @@ function DesktopTopBar({
   navItems: readonly NavItem[];
   user?: ShellUserSummary | null;
   unreadCount: number;
+  renderNotificationTrigger?: (compact: boolean) => ReactNode;
   onOpenNotifications?: () => void;
   onOpenMoreSheet: () => void;
 }) {
@@ -122,10 +125,14 @@ function DesktopTopBar({
         <div className="flex items-center gap-2.5">
           {user ? (
             <>
-              <NotificationTrigger
-                unreadCount={unreadCount}
-                onClick={onOpenNotifications}
-              />
+              {renderNotificationTrigger ? (
+                renderNotificationTrigger(false)
+              ) : (
+                <NotificationTrigger
+                  unreadCount={unreadCount}
+                  onClick={onOpenNotifications}
+                />
+              )}
               <button
                 type="button"
                 onClick={onOpenMoreSheet}
@@ -154,12 +161,14 @@ function MobileTopHeader({
   pageTitleAr,
   hasUser,
   unreadCount,
+  renderNotificationTrigger,
   onOpenNotifications,
   onOpenMoreSheet,
 }: {
   pageTitleAr: string;
   hasUser: boolean;
   unreadCount: number;
+  renderNotificationTrigger?: (compact: boolean) => ReactNode;
   onOpenNotifications?: () => void;
   onOpenMoreSheet: () => void;
 }) {
@@ -172,11 +181,15 @@ function MobileTopHeader({
 
       {hasUser ? (
         <div className="flex shrink-0 items-center gap-1">
-          <NotificationTrigger
-            unreadCount={unreadCount}
-            onClick={onOpenNotifications}
-            compact
-          />
+          {renderNotificationTrigger ? (
+            renderNotificationTrigger(true)
+          ) : (
+            <NotificationTrigger
+              unreadCount={unreadCount}
+              onClick={onOpenNotifications}
+              compact
+            />
+          )}
           <button
             type="button"
             onClick={onOpenMoreSheet}
@@ -362,6 +375,7 @@ export function AppShell({
   pageTitleAr,
   user,
   unreadNotificationsCount = 0,
+  renderNotificationTrigger,
   onOpenNotifications,
   onChangePassword,
   onLogout,
@@ -381,6 +395,7 @@ export function AppShell({
         navItems={desktopNavItems}
         user={user}
         unreadCount={unreadNotificationsCount}
+        renderNotificationTrigger={renderNotificationTrigger}
         onOpenNotifications={onOpenNotifications}
         onOpenMoreSheet={() => setMoreSheetOpen(true)}
       />
@@ -389,6 +404,7 @@ export function AppShell({
         pageTitleAr={pageTitleAr}
         hasUser={Boolean(user)}
         unreadCount={unreadNotificationsCount}
+        renderNotificationTrigger={renderNotificationTrigger}
         onOpenNotifications={onOpenNotifications}
         onOpenMoreSheet={() => setMoreSheetOpen(true)}
       />

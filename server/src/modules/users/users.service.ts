@@ -17,10 +17,12 @@ import {
   type UserRole,
 } from '@qms/shared';
 import type { AuthenticatedActor } from '../../middlewares/auth.middleware.js';
+import { SocketProvider } from '../../providers/socket/socket.provider.js';
 import { buildPaginationMeta, type PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
 import { AuditService, toAuditActor } from '../audit/audit.service.js';
 import { FacultyModel } from '../hierarchy/faculty.model.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { mapUserToDto, type UserMapperInput } from './user.mapper.js';
 import { UserModel } from './user.model.js';
 
@@ -44,22 +46,43 @@ async function assertActiveFacultyExists(facultyId: string): Promise<void> {
   }
 }
 
+interface FlaggedReviewerSubmission {
+  submissionId: mongoose.Types.ObjectId;
+  eventId: mongoose.Types.ObjectId;
+}
+
 async function flagActiveReviewerSubmissions(
   reviewerObjectId: mongoose.Types.ObjectId,
-): Promise<number> {
+): Promise<FlaggedReviewerSubmission[]> {
   if (mongoose.connection.readyState !== 1) {
-    return 0;
+    return [];
   }
-  const result = await mongoose.connection
-    .collection('submissions')
-    .updateMany(
+  const collection = mongoose.connection.collection('submissions');
+  const affected = await collection
+    .find(
       {
         assignedReviewerId: reviewerObjectId,
         status: SUBMISSION_STATUSES.UNDER_REVIEW,
       },
-      { $set: { requiresReviewerReassignment: true } },
-    );
-  return result.modifiedCount;
+      { projection: { _id: 1, eventId: 1 } },
+    )
+    .toArray();
+
+  if (affected.length === 0) {
+    return [];
+  }
+
+  await collection.updateMany(
+    {
+      _id: { $in: affected.map((doc) => doc._id) },
+    },
+    { $set: { requiresReviewerReassignment: true } },
+  );
+
+  return affected.map((doc) => ({
+    submissionId: doc._id as mongoose.Types.ObjectId,
+    eventId: doc.eventId as mongoose.Types.ObjectId,
+  }));
 }
 
 async function resolveValidatedUserRoleState(params: {
@@ -271,11 +294,22 @@ export class UsersService {
 
     await user.save();
 
+    if (roleOrScopeChanged) {
+      SocketProvider.emitAuthSessionRevoked(
+        user._id.toHexString(),
+        'تم إنهاء الجلسة نتيجة تعديل صلاحيات الحساب من قبل مسؤول النظام.',
+      );
+    }
+
     if (
       previousRole === USER_ROLES.REVIEWER &&
       nextRole !== USER_ROLES.REVIEWER
     ) {
-      await flagActiveReviewerSubmissions(user._id);
+      const flagged = await flagActiveReviewerSubmissions(user._id);
+      await NotificationsService.notifyReviewerDeactivatedAlert({
+        reviewerNameAr: user.fullNameAr,
+        flaggedSubmissions: flagged,
+      });
     }
 
     const populated = await UserModel.findById(user._id)
@@ -331,16 +365,29 @@ export class UsersService {
     const wasActive = user.isActive;
     user.isActive = input.isActive;
 
-    let flaggedCount = 0;
+    let flagged: FlaggedReviewerSubmission[] = [];
     if (wasActive && !input.isActive) {
       user.tokenVersion += 1;
       user.refreshTokenHash = null;
       if (user.role === USER_ROLES.REVIEWER) {
-        flaggedCount = await flagActiveReviewerSubmissions(user._id);
+        flagged = await flagActiveReviewerSubmissions(user._id);
       }
     }
 
     await user.save();
+
+    if (wasActive && !input.isActive) {
+      SocketProvider.emitAuthSessionRevoked(
+        user._id.toHexString(),
+        'تم إنهاء الجلسة من قبل مسؤول النظام',
+      );
+      if (flagged.length > 0) {
+        await NotificationsService.notifyReviewerDeactivatedAlert({
+          reviewerNameAr: user.fullNameAr,
+          flaggedSubmissions: flagged,
+        });
+      }
+    }
 
     const populated = await UserModel.findById(user._id)
       .populate('facultyId', 'nameAr code')
@@ -348,6 +395,8 @@ export class UsersService {
     const afterDto = mapUserToDto(
       populated ?? (user as unknown as UserMapperInput),
     );
+
+    const flaggedCount = flagged.length;
 
     await AuditService.record({
       actor: toAuditActor(actor),
@@ -385,6 +434,11 @@ export class UsersService {
     user.tokenVersion += 1;
     user.refreshTokenHash = null;
     await user.save();
+
+    SocketProvider.emitAuthSessionRevoked(
+      user._id.toHexString(),
+      'تم إنهاء الجلسة لإعادة تعيين كلمة المرور من قبل مسؤول النظام.',
+    );
 
     await AuditService.record({
       actor: toAuditActor(actor),

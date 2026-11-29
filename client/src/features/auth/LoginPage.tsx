@@ -18,13 +18,15 @@ import { useAuth } from './useAuth';
 
 export function LoginPage() {
   const navigate = useNavigate();
-  const { login, demoLogin } = useAuth();
+  const { login, demoLogin, sessionNoticeAr, clearSessionNotice } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorAr, setErrorAr] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeDemoEmail, setActiveDemoEmail] = useState<string | null>(null);
+
+  const activeAlertAr = errorAr ?? sessionNoticeAr;
 
   const demoQuery = useQuery({
     queryKey: ['demo-accounts'],
@@ -45,6 +47,7 @@ export function LoginPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorAr(null);
+    clearSessionNotice();
 
     const parsed = loginSchema.safeParse({ email, password });
     if (!parsed.success) {
@@ -111,13 +114,13 @@ export function LoginPage() {
           </CardHeader>
 
           <CardContent>
-            {errorAr ? (
+            {activeAlertAr ? (
               <div
                 role="alert"
                 className="mb-4 flex items-start gap-2.5 rounded-[10px] border border-[#fca5a5] bg-[#fee2e2] px-3.5 py-3 text-sm font-medium text-[#7f1d1d]"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{errorAr}</span>
+                <span>{activeAlertAr}</span>
               </div>
             ) : null}
 
@@ -181,7 +184,7 @@ export function LoginPage() {
                 اختر أي دور مؤسسي للدخول المباشر واستعراض صلاحيات المنصة.
               </p>
             </CardHeader>
-            <CardContent className="grid gap-2">
+            <CardContent className="flex flex-col gap-2">
               {demoAccounts.map((account) => {
                 const isBusy = activeDemoEmail === account.email;
                 return (
@@ -190,9 +193,9 @@ export function LoginPage() {
                     type="button"
                     disabled={isSubmitting || activeDemoEmail !== null}
                     onClick={() => void handleDemoSignIn(account.email)}
-                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] border border-[#cbd5e1] bg-surface-muted px-3.5 py-2.5 text-start transition-colors hover:border-gold hover:bg-gold-tint disabled:opacity-55"
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 overflow-hidden rounded-[10px] border border-[#cbd5e1] bg-surface-muted px-3 py-2.5 text-start transition-colors hover:border-gold hover:bg-gold-tint disabled:opacity-55"
                   >
-                    <span className="block min-w-0">
+                    <span className="block min-w-0 flex-1">
                       <span className="block truncate text-sm font-bold text-navy-dark">
                         {account.fullNameAr}
                       </span>
@@ -203,11 +206,11 @@ export function LoginPage() {
                           : ''}
                       </span>
                     </span>
-                    <span className="block shrink-0 text-end">
+                    <span className="flex max-w-[46%] shrink-0 flex-col items-end overflow-hidden text-end">
                       <span className="inline-block rounded-full bg-navy px-2.5 py-1 text-[0.75rem] font-semibold text-gold-light">
                         {isBusy ? 'جاري الدخول...' : 'دخول'}
                       </span>
-                      <span className="mt-0.5 block text-[0.6875rem] text-[#64748b]">
+                      <span className="mt-0.5 block max-w-full text-[0.6875rem] text-[#64748b]">
                         <BidiText truncate>{account.email}</BidiText>
                       </span>
                     </span>

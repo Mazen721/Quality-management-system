@@ -3,7 +3,16 @@ import {
   EVENT_PRIORITY_VALUES,
   SUBMISSION_STATUS_VALUES,
   SUBMISSION_TARGET_TYPE_VALUES,
+  type AllowedFileFormat,
+  type EventPriority,
+  type EventScope,
+  type SubmissionNoteType,
+  type SubmissionStatus,
+  type SubmissionTargetType,
+  type UserJobTitleAr,
+  type UserRole,
 } from '../enums/index.js';
+import type { AllowedStatusAction } from '../permissions/submission-state-machine.js';
 import {
   booleanQueryParamSchema,
   emptyStringToNull,
@@ -71,6 +80,12 @@ export const submissionListQuerySchema = paginationQuerySchema.extend({
   priority: eventPriorityEnum.optional(),
   isOverdue: booleanQueryParamSchema('التأخير'),
   requiresReviewerReassignment: booleanQueryParamSchema('إعادة التوجيه'),
+  reviewBucket: z
+    .enum(['pending', 'completed'], {
+      errorMap: () => ({ message: 'تصنيف قائمة المراجعة غير صالح.' }),
+    })
+    .optional(),
+  search: z.string().trim().max(120).optional(),
 });
 
 export type UploadVersionMetadataInput = z.infer<
@@ -84,3 +99,99 @@ export type CreateSubmissionNoteInput = z.infer<
   typeof createSubmissionNoteSchema
 >;
 export type SubmissionListQuery = z.infer<typeof submissionListQuerySchema>;
+
+export interface SubmissionReviewerSummaryDto {
+  id: string;
+  fullNameAr: string;
+  email: string;
+  isActive: boolean;
+}
+
+export interface SubmissionEventSummaryDto {
+  id: string;
+  titleAr: string;
+  documentCategoryAr: string;
+  descriptionAr: string;
+  dueDate: string;
+  priority: EventPriority;
+  scope: EventScope;
+  allowedFormats: AllowedFileFormat[];
+  maxFileSizeMb: number;
+  isVisibleToUnits: boolean;
+  isClosed: boolean;
+}
+
+export interface DocumentVersionDto {
+  id: string;
+  submissionId: string;
+  versionNumber: number;
+  originalFilename: string;
+  fileFormat: AllowedFileFormat;
+  mimeType: string;
+  byteSize: number;
+  sha256Checksum: string;
+  uploadNoteAr: string | null;
+  uploadedBy: {
+    id: string;
+    fullNameAr: string;
+    jobTitleAr: string;
+  };
+  createdAt: string;
+}
+
+export interface SubmissionNoteDto {
+  id: string;
+  submissionId: string;
+  noteType: SubmissionNoteType;
+  eventSummaryAr: string;
+  author: {
+    id: string;
+    fullNameAr: string;
+    role: UserRole;
+    jobTitleAr: UserJobTitleAr;
+  };
+  contentAr: string | null;
+  linkedVersionNumber: number | null;
+  fromStatus: SubmissionStatus | null;
+  toStatus: SubmissionStatus | null;
+  createdAt: string;
+}
+
+export interface SubmissionDto {
+  id: string;
+  eventId: string;
+  event: SubmissionEventSummaryDto;
+  targetType: SubmissionTargetType;
+  facultyId: string;
+  facultyNameAr: string;
+  facultyCode: string;
+  programId: string | null;
+  programNameAr: string | null;
+  programCode: string | null;
+  status: SubmissionStatus;
+  isOverdue: boolean;
+  currentVersionNumber: number;
+  currentVersionId: string | null;
+  assignedReviewerId: string | null;
+  assignedReviewer: SubmissionReviewerSummaryDto | null;
+  previousReviewerId: string | null;
+  previousReviewer: SubmissionReviewerSummaryDto | null;
+  requiresReviewerReassignment: boolean;
+  reviewedVersionNumber: number | null;
+  reviewedByReviewerId: string | null;
+  reviewedAt: string | null;
+  finallyApprovedById: string | null;
+  finallyApprovedAt: string | null;
+  lastUploadedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SubmissionDetailDto extends SubmissionDto {
+  versions: DocumentVersionDto[];
+  notes: SubmissionNoteDto[];
+  allowedActions: AllowedStatusAction[];
+  canUploadVersion: boolean;
+  canAssignReviewer: boolean;
+  canAddConversationNote: boolean;
+}
