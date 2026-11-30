@@ -18,7 +18,8 @@
     "typecheck": "npm run typecheck --workspace=@qms/shared && npm run typecheck --workspace=server && npm run typecheck --workspace=client",
     "lint": "npm run lint --workspace=@qms/shared && npm run lint --workspace=server && npm run lint --workspace=client",
     "test": "npm run test --workspace=@qms/shared && npm run test --workspace=server && npm run test --workspace=client",
-    "seed": "npm run seed --workspace=server"
+    "seed": "npm run seed --workspace=server",
+    "seed:production": "npm run seed:production --workspace=server"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

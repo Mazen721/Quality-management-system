@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src",
     "test": "vitest run",
-    "seed": "tsx src/seeds/seed.ts"
+    "seed": "tsx src/seeds/seed.ts",
+    "seed:production": "tsx src/seeds/seed-production.ts"
   },
   "dependencies": {
     "@fontsource/cairo": "^5.3.0",
