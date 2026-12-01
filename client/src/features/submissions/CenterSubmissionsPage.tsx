@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Search, UserPlus } from 'lucide-react';
+import { CheckCircle2, Search, UserPlus } from 'lucide-react';
 import {
   SUBMISSION_STATUSES,
   SUBMISSION_STATUS_LABELS_AR,
   SUBMISSION_STATUS_VALUES,
   type FacultyDto,
+  type SubmissionDetailDto,
   type SubmissionDto,
 } from '@qms/shared';
 import { Button } from '@/components/ui/button';
@@ -24,6 +25,7 @@ export function CenterSubmissionsPage() {
   const [routingTarget, setRoutingTarget] = useState<SubmissionDto | null>(
     null,
   );
+  const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
 
   const facultiesQuery = useQuery({
     queryKey: ['faculties', 'center-filter'],
@@ -61,18 +63,26 @@ export function CenterSubmissionsPage() {
       reviewerId: string;
       noteAr: string | null;
     }) => {
-      await apiRequest(`/submissions/${params.submissionId}/assign-reviewer`, {
-        method: 'PATCH',
-        body: { reviewerId: params.reviewerId, noteAr: params.noteAr },
-      });
+      const res = await apiRequest<SubmissionDetailDto>(
+        `/submissions/${params.submissionId}/assign-reviewer`,
+        {
+          method: 'PATCH',
+          body: { reviewerId: params.reviewerId, noteAr: params.noteAr },
+        },
+      );
+      return res.data;
     },
-    onSuccess: async (_data, vars) => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['submissions'] }),
-        queryClient.invalidateQueries({
-          queryKey: ['submissions', 'detail', vars.submissionId],
-        }),
-      ]);
+    onSuccess: async (updated, vars) => {
+      // Apply the server's returned detail immediately so the assignment is
+      // visibly confirmed, then refresh the lists — and say so on screen.
+      // Discarding the response and relying on refetch alone made a
+      // successful assignment look like nothing had happened.
+      queryClient.setQueryData(
+        ['submissions', 'detail', vars.submissionId],
+        updated,
+      );
+      await queryClient.invalidateQueries({ queryKey: ['submissions'] });
+      setFeedbackBanner('تم توجيه التسليم إلى المراجع بنجاح.');
     },
   });
 
@@ -89,6 +99,16 @@ export function CenterSubmissionsPage() {
           النهائي.
         </p>
       </div>
+
+      {feedbackBanner ? (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-[12px] border border-[#86efac] bg-[#dcfce7] px-4 py-3 text-sm font-semibold text-[#14532d]"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{feedbackBanner}</span>
+        </div>
+      ) : null}
 
       <SubmissionsTableCard
         submissions={submissionsQuery.data ?? []}
@@ -112,7 +132,10 @@ export function CenterSubmissionsPage() {
               type="button"
               variant={item.requiresReviewerReassignment ? 'gold' : 'primary'}
               size="sm"
-              onClick={() => setRoutingTarget(item)}
+              onClick={() => {
+                setFeedbackBanner(null);
+                setRoutingTarget(item);
+              }}
             >
               <UserPlus className="h-4 w-4" aria-hidden="true" />
               <span>

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import chromium from '@sparticuz/chromium';
 import puppeteer, { type Browser } from 'puppeteer-core';
 import {
+  API_ERROR_CODES,
   EVENT_PRIORITY_LABELS_AR,
   POLYMORPHIC_ENTITY_LABELS_AR,
   SUBMISSION_STATUS_BADGE_MAP,
@@ -12,6 +13,7 @@ import {
   USER_ROLE_LABELS_AR,
   type UserRole,
 } from '@qms/shared';
+import { AppError } from '../../utils/app-error.js';
 import {
   escapeHtml,
   formatReportDate,
@@ -124,8 +126,13 @@ async function getBrowserInstance(): Promise<Browser> {
         executablePath = localLinux;
         args = ['--no-sandbox', '--disable-setuid-sandbox'];
       } else {
+        // PDF rendering needs no WebGL: skip the swiftshader payload so the
+        // first (cold) extraction on small containers stays fast and small.
+        chromium.setGraphicsMode = false;
         executablePath = await chromium.executablePath();
-        args = chromium.args;
+        // chromium.args targets Lambda; small containers also need the
+        // /dev/shm safeguard or Chrome crashes mid-render.
+        args = [...new Set([...chromium.args, '--disable-dev-shm-usage', '--disable-gpu'])];
       }
     } else {
       executablePath =
@@ -137,6 +144,9 @@ async function getBrowserInstance(): Promise<Browser> {
       executablePath,
       args,
       headless: true,
+      // Cold extraction + first launch on a free-tier container can exceed
+      // puppeteer's 30s default and surface as a generic 500.
+      timeout: 120_000,
     });
 
     browser.on('disconnected', () => {
@@ -347,7 +357,19 @@ function renderPdfShell(params: {
 </html>`;
 }
 
-async function htmlToPdfBuffer(html: string): Promise<Buffer> {
+async function resetBrowserInstance(): Promise<void> {
+  const pending = browserPromise;
+  browserPromise = null;
+  if (!pending) return;
+  try {
+    const browser = await pending;
+    await browser.close();
+  } catch {
+    // The browser already died or never launched; nothing to close.
+  }
+}
+
+async function renderPdfOnce(html: string): Promise<Buffer> {
   const browser = await getBrowserInstance();
   const page = await browser.newPage();
   try {
@@ -365,7 +387,29 @@ async function htmlToPdfBuffer(html: string): Promise<Buffer> {
     });
     return Buffer.from(pdfUint8);
   } finally {
-    await page.close();
+    await page.close().catch(() => undefined);
+  }
+}
+
+async function htmlToPdfBuffer(html: string): Promise<Buffer> {
+  try {
+    return await renderPdfOnce(html);
+  } catch (firstError) {
+    // A cold-start launch failure or a crashed shared browser is usually
+    // transient: drop the singleton and retry once with a fresh browser
+    // before surfacing an error to the user.
+    console.error('[pdf-report] first render attempt failed, retrying once', firstError);
+    await resetBrowserInstance();
+    try {
+      return await renderPdfOnce(html);
+    } catch (secondError) {
+      console.error('[pdf-report] render retry failed', secondError);
+      throw new AppError({
+        statusCode: 503,
+        code: API_ERROR_CODES.INTERNAL_ERROR,
+        messageAr: 'تعذّر إنشاء ملف PDF حالياً، يرجى المحاولة مرة أخرى بعد قليل',
+      });
+    }
   }
 }
 

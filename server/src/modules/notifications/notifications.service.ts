@@ -438,6 +438,7 @@ export class NotificationsService {
     versionNumber: number;
     facultyNameAr: string;
     isVisibleToUnits: boolean;
+    continuingReviewerId?: string | null;
   }): Promise<void> {
     if (!params.isVisibleToUnits) {
       return;
@@ -455,6 +456,28 @@ export class NotificationsService {
       submissionId: params.submissionId,
       actionPath: `/submissions/${params.submissionId.toHexString()}`,
     });
+
+    // Reviewer continuity: when the same reviewer automatically keeps the
+    // submission after a revised upload, he must learn the new version is
+    // waiting for him — otherwise the hand-off is invisible from his side.
+    if (params.continuingReviewerId) {
+      const reviewers = deduplicateRecipients(
+        await findActiveUsersByIds([
+          new mongoose.Types.ObjectId(params.continuingReviewerId),
+        ]),
+      );
+      await dispatchNotifications({
+        recipients: reviewers,
+        type: NOTIFICATION_TYPES.VERSION_UPLOADED,
+        titleAr: `وصل إصدار جديد v${params.versionNumber} لمراجعتك`,
+        bodyAr: `رفعت ${params.facultyNameAr} الإصدار v${params.versionNumber} للحدث «${params.eventTitleAr}»، وهو الآن بانتظار مراجعتك.`,
+        entityType: POLYMORPHIC_ENTITY_TYPES.SUBMISSION,
+        entityId: params.submissionId,
+        eventId: params.eventId,
+        submissionId: params.submissionId,
+        actionPath: `/submissions/${params.submissionId.toHexString()}`,
+      });
+    }
   }
 
   static async notifyReviewerAssigned(params: {

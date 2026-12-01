@@ -85,15 +85,27 @@ function waitForSocketEvent<K extends keyof ServerToClientEvents>(
   socket: Socket<ServerToClientEvents>,
   eventName: K,
   timeoutMs = 5000,
+  predicate?: (payload: Parameters<ServerToClientEvents[K]>[0]) => boolean,
 ): Promise<Parameters<ServerToClientEvents[K]>[0]> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
+      socket.off(eventName, handler as never);
       reject(new Error(`Timed out waiting for socket event ${String(eventName)}`));
     }, timeoutMs);
-    socket.once(eventName, ((payload: Parameters<ServerToClientEvents[K]>[0]) => {
+    const handler = (payload: Parameters<ServerToClientEvents[K]>[0]) => {
+      // Notification dispatch is intentionally asynchronous (it must never
+      // block the action that triggered it), so an earlier action's
+      // notification may arrive after a later action was performed. Waits
+      // that assert a specific notification type must skip non-matching
+      // payloads instead of assuming cross-action delivery ordering.
+      if (predicate && !predicate(payload)) {
+        return;
+      }
       clearTimeout(timer);
+      socket.off(eventName, handler as never);
       resolve(payload);
-    }) as never);
+    };
+    socket.on(eventName, handler as never);
   });
 }
 
@@ -295,7 +307,12 @@ describe('Phase 5 integration: Socket.io real-time notifications, 8 FR-035 trigg
     medSocket.on('notification:new', (p) => medNotifications.push(p));
 
     // 1. EVENT_PUBLISHED -> engDirector receives notification:new
-    const engPublishedPromise = waitForSocketEvent(engSocket, 'notification:new');
+    const engPublishedPromise = waitForSocketEvent(
+      engSocket,
+      'notification:new',
+      5000,
+      (payload) => payload.type === NOTIFICATION_TYPES.EVENT_PUBLISHED,
+    );
     const createEventRes = await request(app)
       .post('/api/events')
       .set('Authorization', `Bearer ${centerToken}`)
@@ -323,6 +340,8 @@ describe('Phase 5 integration: Socket.io real-time notifications, 8 FR-035 trigg
     const centerUploadNotifPromise = waitForSocketEvent(
       centerSocket,
       'notification:new',
+      5000,
+      (payload) => payload.type === NOTIFICATION_TYPES.VERSION_UPLOADED,
     );
     const centerSubUpdatePromise = waitForSocketEvent(
       centerSocket,
@@ -347,6 +366,8 @@ describe('Phase 5 integration: Socket.io real-time notifications, 8 FR-035 trigg
     const reviewerAssignPromise = waitForSocketEvent(
       reviewerSocket,
       'notification:new',
+      5000,
+      (payload) => payload.type === NOTIFICATION_TYPES.REVIEWER_ASSIGNED,
     );
     const assignRes = await request(app)
       .patch(`/api/submissions/${submissionId}/assign-reviewer`)
@@ -360,7 +381,12 @@ describe('Phase 5 integration: Socket.io real-time notifications, 8 FR-035 trigg
     expect(assignNotif.type).toBe(NOTIFICATION_TYPES.REVIEWER_ASSIGNED);
 
     // 4. NOTE_ADDED -> counterparts notified (reviewer added, so center & engDirector notified)
-    const engNotePromise = waitForSocketEvent(engSocket, 'notification:new');
+    const engNotePromise = waitForSocketEvent(
+      engSocket,
+      'notification:new',
+      5000,
+      (payload) => payload.type === NOTIFICATION_TYPES.NOTE_ADDED,
+    );
     const noteRes = await request(app)
       .post(`/api/submissions/${submissionId}/notes`)
       .set('Authorization', `Bearer ${reviewerToken}`)
@@ -373,6 +399,8 @@ describe('Phase 5 integration: Socket.io real-time notifications, 8 FR-035 trigg
     const centerReviewedPromise = waitForSocketEvent(
       centerSocket,
       'notification:new',
+      5000,
+      (payload) => payload.type === NOTIFICATION_TYPES.STATUS_CHANGED,
     );
     const reviewRes = await request(app)
       .patch(`/api/submissions/${submissionId}/status`)
@@ -387,6 +415,8 @@ describe('Phase 5 integration: Socket.io real-time notifications, 8 FR-035 trigg
     const reviewerFinalPromise = waitForSocketEvent(
       reviewerSocket,
       'notification:new',
+      5000,
+      (payload) => payload.type === NOTIFICATION_TYPES.FINAL_APPROVED,
     );
     const approveRes = await request(app)
       .patch(`/api/submissions/${submissionId}/status`)
@@ -398,7 +428,12 @@ describe('Phase 5 integration: Socket.io real-time notifications, 8 FR-035 trigg
     );
 
     // 7. EVENT_CLOSURE_CHANGED -> engDirector & assigned reviewer notified
-    const engClosePromise = waitForSocketEvent(engSocket, 'notification:new');
+    const engClosePromise = waitForSocketEvent(
+      engSocket,
+      'notification:new',
+      5000,
+      (payload) => payload.type === NOTIFICATION_TYPES.EVENT_CLOSURE_CHANGED,
+    );
     const closeRes = await request(app)
       .patch(`/api/events/${eventDetail.id}/closure`)
       .set('Authorization', `Bearer ${centerToken}`)
@@ -482,6 +517,9 @@ describe('Phase 5 integration: Socket.io real-time notifications, 8 FR-035 trigg
     const centerAlertPromise = waitForSocketEvent(
       centerSocket,
       'notification:new',
+      5000,
+      (payload) =>
+        payload.type === NOTIFICATION_TYPES.REVIEWER_DEACTIVATED_ALERT,
     );
 
     const deactivateRes = await request(app)

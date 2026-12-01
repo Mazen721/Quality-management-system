@@ -469,13 +469,19 @@ export class SubmissionsWorkflowService {
       req,
     });
 
-    await NotificationsService.notifyReviewerAssigned({
+    // Notification dispatch is a side effect: the assignment itself is
+    // already committed (update + note + audit above), so a slow or failing
+    // notification chain must never delay or fail this response — otherwise
+    // a committed assignment looks unsuccessful and invites retry loops.
+    void NotificationsService.notifyReviewerAssigned({
       submissionId: submission._id,
       eventId: event._id,
       eventTitleAr: event.titleAr,
       reviewerId: reviewer._id,
       facultyId: submission.facultyId,
       isVisibleToUnits: event.isVisibleToUnits,
+    }).catch((err: unknown) => {
+      console.error('[notifications] reviewer-assigned dispatch failed', err);
     });
 
     emitSubmissionRealtimeUpdates({
@@ -603,8 +609,11 @@ export class SubmissionsWorkflowService {
       req,
     });
 
+    // Same rule as reviewer assignment: the transition is already committed
+    // (update + note + audit), so notification dispatch runs unawaited and
+    // can never delay or fail the response.
     if (input.toStatus === SUBMISSION_STATUSES.FINALLY_APPROVED) {
-      await NotificationsService.notifyFinalApproved({
+      void NotificationsService.notifyFinalApproved({
         submissionId: submission._id,
         eventId: event._id,
         eventTitleAr: event.titleAr,
@@ -612,9 +621,11 @@ export class SubmissionsWorkflowService {
         reviewerId:
           updated.reviewedByReviewerId ?? updated.assignedReviewerId ?? null,
         isVisibleToUnits: event.isVisibleToUnits,
+      }).catch((err: unknown) => {
+        console.error('[notifications] final-approved dispatch failed', err);
       });
     } else {
-      await NotificationsService.notifyStatusChanged({
+      void NotificationsService.notifyStatusChanged({
         submissionId: submission._id,
         eventId: event._id,
         eventTitleAr: event.titleAr,
@@ -622,6 +633,8 @@ export class SubmissionsWorkflowService {
         toStatus: input.toStatus,
         isVisibleToUnits: event.isVisibleToUnits,
         actorId: actor.id,
+      }).catch((err: unknown) => {
+        console.error('[notifications] status-changed dispatch failed', err);
       });
     }
 

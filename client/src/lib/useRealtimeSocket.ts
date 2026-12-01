@@ -32,6 +32,19 @@ function resolveSocketUrl(): string {
   if (configured) {
     return configured;
   }
+  // The API and the socket server are the same backend process. When the
+  // API is configured as an absolute URL (e.g. a Railway domain while the
+  // frontend sits on Vercel), the socket must target that origin too —
+  // falling back to the page origin silently connects to the static
+  // frontend host, where no socket server exists.
+  const apiUrl = import.meta.env.VITE_API_URL?.replace(/\/+$/, '');
+  if (apiUrl && /^https?:\/\//i.test(apiUrl)) {
+    try {
+      return new URL(apiUrl).origin;
+    } catch {
+      // fall through to the page origin
+    }
+  }
   return typeof window !== 'undefined'
     ? window.location.origin
     : 'http://localhost:5000';

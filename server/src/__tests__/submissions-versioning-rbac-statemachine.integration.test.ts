@@ -255,7 +255,7 @@ describe('Phase 4 integration: versioned uploads, storage immutability, RBAC sco
     expect(rev1Download.headers['content-type']).toContain('application/pdf');
   });
 
-  it('preserves v1 binary on disk when v2 is uploaded, resets assignedReviewerId, and blocks document_versions mutations', async () => {
+  it('preserves v1 binary on disk when v2 is uploaded, keeps the same reviewer (continuity), and blocks document_versions mutations', async () => {
     const centerToken = await demoSignIn('center.director@mnu.edu.eg');
     const engToken = await demoSignIn('eng.quality@mnu.edu.eg');
     const reviewer1Token = await demoSignIn('reviewer1@mnu.edu.eg');
@@ -295,17 +295,20 @@ describe('Phase 4 integration: versioned uploads, storage immutability, RBAC sco
     expect(v2Res.status).toBe(201);
 
     const v2Detail = v2Res.body.data as SubmissionDetailDto;
-    expect(v2Detail.status).toBe(SUBMISSION_STATUSES.UPLOADED_READY);
+    // Reviewer continuity (owner decision 2026-12-02, amending FR-028): the
+    // same reviewer keeps the submission automatically after a revised
+    // upload — it returns to his queue as UNDER_REVIEW with no re-routing.
+    expect(v2Detail.status).toBe(SUBMISSION_STATUSES.UNDER_REVIEW);
     expect(v2Detail.currentVersionNumber).toBe(2);
-    expect(v2Detail.assignedReviewerId).toBeNull();
+    expect(v2Detail.assignedReviewerId).toBe(reviewer1._id.toHexString());
     expect(v2Detail.previousReviewerId).toBe(reviewer1._id.toHexString());
     expect(v2Detail.versions.map((v) => v.versionNumber)).toEqual([2, 1]);
 
-    // Reviewer 1 can no longer access unrouted v2 until Center re-routes
-    const rev1Blocked = await request(app)
+    // Reviewer 1 keeps access to the submission and its new version
+    const rev1Access = await request(app)
       .get(`/api/submissions/${submissionId}`)
       .set('Authorization', `Bearer ${reviewer1Token}`);
-    expect(rev1Blocked.status).toBe(403);
+    expect(rev1Access.status).toBe(200);
 
     // v1 remains intact on disk and downloadable by Center Admin
     const v1Download = await request(app)

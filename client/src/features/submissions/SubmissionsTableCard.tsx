@@ -226,6 +226,19 @@ export function SubmissionsTableCard({
                   </div>
                 ) : null}
 
+                {showReviewerColumn && !item.requiresReviewerReassignment ? (
+                  <div className="text-xs text-[#475569]">
+                    <span className="text-[#64748b]">المراجع: </span>
+                    {item.assignedReviewer ? (
+                      <span className="font-semibold text-navy-dark">
+                        {item.assignedReviewer.fullNameAr}
+                      </span>
+                    ) : (
+                      'غير مسند بعد'
+                    )}
+                  </div>
+                ) : null}
+
                 <div className="grid grid-cols-2 gap-2 text-xs text-[#475569]">
                   <div>
                     <span className="block text-[#64748b]">الإصدار</span>

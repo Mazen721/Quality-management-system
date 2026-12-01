@@ -5,6 +5,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { AuthUserDto, LoginInput, LoginResponseDto } from '@qms/shared';
 import {
   apiRequest,
@@ -14,14 +15,21 @@ import {
 import { AuthContext, type AuthContextValue } from './useAuth';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<AuthUserDto | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
   const [sessionNoticeAr, setSessionNoticeAr] = useState<string | null>(null);
 
+  // Query keys are not user-scoped, so cached lists belong to whoever was
+  // logged in when they were fetched. Any session change (logout, expiry,
+  // or signing in as a different account in the same browser) must drop the
+  // whole cache, or the next account keeps seeing the previous account's
+  // stale lists until they expire.
   const clearSession = useCallback(() => {
     setAccessToken(null);
     setUser(null);
-  }, []);
+    queryClient.clear();
+  }, [queryClient]);
 
   const revokeSessionLocally = useCallback(
     (reasonAr: string) => {
@@ -35,11 +43,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionNoticeAr(null);
   }, []);
 
-  const applySession = useCallback((session: LoginResponseDto) => {
-    setSessionNoticeAr(null);
-    setAccessToken(session.accessToken);
-    setUser(session.user);
-  }, []);
+  const applySession = useCallback(
+    (session: LoginResponseDto) => {
+      setSessionNoticeAr(null);
+      // A fresh sign-in (including demo-login account switching) must not
+      // inherit the previous account's cached queries.
+      queryClient.clear();
+      setAccessToken(session.accessToken);
+      setUser(session.user);
+    },
+    [queryClient],
+  );
 
   useEffect(() => {
     registerSessionExpiredHandler(clearSession);

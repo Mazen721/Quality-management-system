@@ -5,6 +5,7 @@ import {
   POLYMORPHIC_ENTITY_TYPES,
   SUBMISSION_NOTE_TYPES,
   SUBMISSION_STATUSES,
+  USER_ROLES,
   validateUploadEligibility,
   type SubmissionDetailDto,
   type UploadVersionMetadataInput,
@@ -16,6 +17,7 @@ import { AppError } from '../../utils/app-error.js';
 import { AuditService, toAuditActor } from '../audit/audit.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { SubmissionNoteModel } from '../notes/submission-note.model.js';
+import { UserModel } from '../users/user.model.js';
 import { DocumentVersionModel } from './document-version.model.js';
 import {
   emitSubmissionRealtimeUpdates,
@@ -103,18 +105,48 @@ export class SubmissionsUploadService {
       });
       const createdVersionId = docVersion._id.toHexString();
 
+      // Reviewer continuity (owner decision 2026-12-02, amending FR-028):
+      // when a revised version is uploaded after «بحاجة لتعديل» or «مرفوض»,
+      // the SAME reviewer keeps the submission automatically and it returns
+      // straight to his queue as UNDER_REVIEW — no Centre re-routing step.
+      // Only when that reviewer is no longer active does the submission
+      // fall back to the Centre routing queue, visibly flagged as requiring
+      // reassignment instead of silently blending into fresh uploads.
+      const isRevisionAfterReview =
+        nextVersionNumber >= 2 &&
+        (submission.status === SUBMISSION_STATUSES.NEEDS_MODIFICATION ||
+          submission.status === SUBMISSION_STATUSES.REJECTED);
+      const priorReviewerId =
+        submission.assignedReviewerId ?? submission.previousReviewerId ?? null;
+
+      let continuingReviewerId: typeof priorReviewerId = null;
+      if (isRevisionAfterReview && priorReviewerId) {
+        const priorReviewer = await UserModel.findOne({
+          _id: priorReviewerId,
+          role: USER_ROLES.REVIEWER,
+          isActive: true,
+        })
+          .select('_id')
+          .lean();
+        if (priorReviewer) {
+          continuingReviewerId = priorReviewerId;
+        }
+      }
+
       const updateFields: Record<string, unknown> = {
-        status: SUBMISSION_STATUSES.UPLOADED_READY,
+        status: continuingReviewerId
+          ? SUBMISSION_STATUSES.UNDER_REVIEW
+          : SUBMISSION_STATUSES.UPLOADED_READY,
         currentVersionNumber: nextVersionNumber,
         currentVersionId: docVersion._id,
         lastUploadedAt: new Date(),
-        requiresReviewerReassignment: false,
+        requiresReviewerReassignment:
+          isRevisionAfterReview && priorReviewerId !== null && !continuingReviewerId,
       };
 
       if (nextVersionNumber >= 2) {
-        updateFields.previousReviewerId =
-          submission.assignedReviewerId ?? submission.previousReviewerId ?? null;
-        updateFields.assignedReviewerId = null;
+        updateFields.previousReviewerId = priorReviewerId;
+        updateFields.assignedReviewerId = continuingReviewerId;
       }
 
       const updated = await SubmissionModel.findOneAndUpdate(
@@ -156,7 +188,7 @@ export class SubmissionsUploadService {
         contentAr: metadata.uploadNoteAr ?? null,
         linkedVersionNumber: nextVersionNumber,
         fromStatus: submission.status,
-        toStatus: SUBMISSION_STATUSES.UPLOADED_READY,
+        toStatus: updated.status,
       });
 
       await AuditService.record({
@@ -190,13 +222,20 @@ export class SubmissionsUploadService {
         submissionId,
       );
 
-      await NotificationsService.notifyVersionUploaded({
+      // The upload is already committed; notification dispatch must not
+      // delay or fail the response (same rule as assignment/transitions).
+      void NotificationsService.notifyVersionUploaded({
         submissionId: submission._id,
         eventId: event._id,
         eventTitleAr: event.titleAr,
         versionNumber: nextVersionNumber,
         facultyNameAr: detail.facultyNameAr,
         isVisibleToUnits: event.isVisibleToUnits,
+        continuingReviewerId: continuingReviewerId
+          ? continuingReviewerId.toHexString()
+          : null,
+      }).catch((err: unknown) => {
+        console.error('[notifications] version-uploaded dispatch failed', err);
       });
 
       emitSubmissionRealtimeUpdates({

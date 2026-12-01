@@ -1,11 +1,13 @@
-import type { ReactNode } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { useState, type ReactNode } from 'react';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
 import type { UserRole } from '@qms/shared';
 import { EmptyStateCard } from '@/components/shared/EmptyStateCard';
 import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
+import { NotificationBellPopover } from '@/features/notifications/NotificationBellPopover';
 import { AppShell } from '@/layouts/AppShell';
 import { getDefaultHomeRouteForRole } from '@/lib/navigation';
+import { ChangePasswordModal } from './ChangePasswordModal';
 import { useAuth } from './useAuth';
 
 export interface ProtectedRouteProps {
@@ -17,8 +19,10 @@ export function ProtectedRoute({
   allowedRoles,
   children,
 }: ProtectedRouteProps) {
-  const { user, isBootstrapping } = useAuth();
+  const { user, isBootstrapping, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   if (isBootstrapping) {
     return (
@@ -35,22 +39,46 @@ export function ProtectedRoute({
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {
+    // The denied screen must never be a dead end: it gets the same shell
+    // wiring as regular pages (working account menu with logout and change
+    // password, live notification bell) plus an explicit escape action to
+    // the current role's home. Without this, browser Back after switching
+    // accounts lands here with no way to log out or go anywhere labelled.
     return (
-      <AppShell
-        pageTitleAr="صلاحيات الوصول"
-        user={{
-          fullNameAr: user.fullNameAr,
-          role: user.role,
-          jobTitleAr: user.jobTitleAr,
-          facultyNameAr: user.faculty?.nameAr ?? null,
-        }}
-      >
-        <EmptyStateCard
-          icon={ShieldAlert}
-          titleAr="غير مصرح لك بالوصول إلى هذه الصفحة"
-          descriptionAr="لا يمتلك دورك الوظيفي الحالي صلاحية استعراض هذا القسم من المنصة."
+      <>
+        <AppShell
+          pageTitleAr="صلاحيات الوصول"
+          user={{
+            fullNameAr: user.fullNameAr,
+            role: user.role,
+            jobTitleAr: user.jobTitleAr,
+            facultyNameAr: user.faculty?.nameAr ?? null,
+          }}
+          renderNotificationTrigger={(compact) => (
+            <NotificationBellPopover compact={compact} />
+          )}
+          onOpenNotifications={() => navigate('/notifications')}
+          onChangePassword={() => setChangePasswordOpen(true)}
+          onLogout={() => {
+            void logout().then(() => navigate('/login', { replace: true }));
+          }}
+        >
+          <EmptyStateCard
+            icon={ShieldAlert}
+            titleAr="غير مصرح لك بالوصول إلى هذه الصفحة"
+            descriptionAr="لا يمتلك دورك الوظيفي الحالي صلاحية استعراض هذا القسم من المنصة."
+            actionLabelAr="العودة إلى صفحتي الرئيسية"
+            onAction={() =>
+              navigate(getDefaultHomeRouteForRole(user.role), { replace: true })
+            }
+          />
+        </AppShell>
+
+        <ChangePasswordModal
+          open={changePasswordOpen}
+          onClose={() => setChangePasswordOpen(false)}
         />
-      </AppShell>
+      </>
     );
   }
 

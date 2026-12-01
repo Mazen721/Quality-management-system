@@ -4,17 +4,23 @@ import { Search } from 'lucide-react';
 import type { SubmissionDto } from '@qms/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useAuth } from '@/features/auth/useAuth';
 import { apiRequest } from '@/lib/api-client';
 import { SubmissionsTableCard } from './SubmissionsTableCard';
 
 type ReviewBucket = 'pending' | 'completed' | 'all';
 
 export function ReviewerQueuePage() {
+  const { user } = useAuth();
   const [bucket, setBucket] = useState<ReviewBucket>('pending');
   const [search, setSearch] = useState('');
 
   const submissionsQuery = useQuery({
-    queryKey: ['submissions', 'reviewer', bucket, search],
+    // The queue is this reviewer's worklist: scope the key to the user and
+    // always refetch on mount so a freshly assigned submission can never be
+    // hidden behind a stale cached empty list.
+    queryKey: ['submissions', 'reviewer', user?.id ?? 'anonymous', bucket, search],
+    staleTime: 0,
     queryFn: async () => {
       const params = new URLSearchParams({ limit: '50' });
       if (bucket !== 'all') params.set('reviewBucket', bucket);
