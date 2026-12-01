@@ -90,13 +90,6 @@ const CENTER_ADMIN_DESKTOP_NAV: readonly NavItem[] = [
     to: '/reports',
     icon: FileBarChart2,
   },
-  {
-    id: 'audit',
-    labelAr: 'سجل التدقيق',
-    mobileDockLabelAr: 'التدقيق',
-    to: '/audit-logs',
-    icon: ShieldCheck,
-  },
 ];
 
 const CENTER_ADMIN_MOBILE_DOCK: readonly NavItem[] = [

@@ -436,9 +436,7 @@ export function AppRoutes() {
       <Route
         path="/audit-logs"
         element={
-          <ProtectedRoute
-            allowedRoles={[USER_ROLES.SYSTEM_ADMIN, USER_ROLES.CENTER_ADMIN]}
-          >
+          <ProtectedRoute allowedRoles={[USER_ROLES.SYSTEM_ADMIN]}>
             <AuthenticatedShellFrame pageTitleAr="سجل التدقيق">
               <AuditLogsPage />
             </AuthenticatedShellFrame>

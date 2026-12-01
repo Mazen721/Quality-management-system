@@ -364,9 +364,21 @@ describe('Phase 6 integration: 3-tier dashboards, RTL Excel/Cairo PDF exports, a
       ),
     ).toBe(true);
 
+    // Owner decision 2026-12-01: the audit trail (list + exports) belongs
+    // to the System Admin ONLY — the Centre Director is now forbidden.
+    const centerListRes = await request(app)
+      .get('/api/audit-logs')
+      .set('Authorization', `Bearer ${ctx.centerToken}`);
+    expect(centerListRes.status).toBe(403);
+
+    const centerExportRes = await request(app)
+      .get('/api/audit-logs/export/pdf')
+      .set('Authorization', `Bearer ${ctx.centerToken}`);
+    expect(centerExportRes.status).toBe(403);
+
     const exportPdfRes = await request(app)
       .get('/api/audit-logs/export/pdf')
-      .set('Authorization', `Bearer ${ctx.centerToken}`)
+      .set('Authorization', `Bearer ${ctx.sysAdminToken}`)
       .buffer(true)
       .parse(binaryResponseParser);
     expect(exportPdfRes.status).toBe(200);

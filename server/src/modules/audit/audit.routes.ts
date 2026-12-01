@@ -15,10 +15,9 @@ import {
 
 export const auditRouter = Router();
 
-auditRouter.use(
-  authenticateJwt,
-  requireRoles(USER_ROLES.SYSTEM_ADMIN, USER_ROLES.CENTER_ADMIN),
-);
+// Owner decision 2026-12-01: the audit trail is visible to the System
+// Admin ONLY — not to the Centre Director or any other role.
+auditRouter.use(authenticateJwt, requireRoles(USER_ROLES.SYSTEM_ADMIN));
 
 auditRouter.get(
   '/',
