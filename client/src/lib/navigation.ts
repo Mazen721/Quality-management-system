@@ -206,8 +206,10 @@ export function getDefaultHomeRouteForRole(role: UserRole): string {
 }
 
 export function getSecondaryMoreLinks(role: UserRole): readonly NavItem[] {
-  if (role === USER_ROLES.CENTER_ADMIN) {
-    return [CENTER_ADMIN_DESKTOP_NAV[4]];
-  }
+  // The centre admin's secondary link used to be the audit log (desktop nav
+  // index 4). The audit trail is SYSTEM_ADMIN-only since 2026-12-01, so that
+  // item no longer exists and no role currently has secondary more-links;
+  // the sheet still carries the account actions (password change, logout).
+  void role;
   return [];
 }
