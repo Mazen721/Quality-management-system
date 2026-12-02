@@ -119,7 +119,7 @@ function JourneyStrip({ status }: { status: string }) {
               key={labelAr}
               className="relative flex flex-1 flex-col items-center text-center"
             >
-              {idx > 0 && idx < JOURNEY_STEPS_AR.length - 1 ? (
+              {idx < JOURNEY_STEPS_AR.length - 1 ? (
                 <span
                   className={`absolute top-4 right-1/2 h-0.5 w-full ${
                     idx <= current ? 'bg-navy' : 'bg-[#e2e8f0]'
