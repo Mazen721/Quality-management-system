@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
 import {
@@ -15,8 +16,30 @@ import { SubmissionsTableCard } from './SubmissionsTableCard';
 export function FacultySubmissionsPage() {
   const [search, setSearch] = useState('');
   const [programId, setProgramId] = useState('all');
-  const [status, setStatus] = useState('all');
-  const [overdueFilter, setOverdueFilter] = useState('all');
+  const [searchParams] = useSearchParams();
+  const [status, setStatus] = useState(() => {
+    const fromUrl = searchParams.get('status');
+    return fromUrl &&
+      (SUBMISSION_STATUS_VALUES as readonly string[]).includes(fromUrl)
+      ? fromUrl
+      : 'all';
+  });
+  const [overdueFilter, setOverdueFilter] = useState(() =>
+    searchParams.get('isOverdue') === 'true' ? 'true' : 'all',
+  );
+  // Dashboard KPI cards deep-link here with ?statuses=A,B,C for the
+  // in-progress group; keep only values that are real submission statuses.
+  const [statusGroup, setStatusGroup] = useState(() => {
+    const raw = searchParams.get('statuses');
+    if (!raw) return '';
+    return raw
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) =>
+        (SUBMISSION_STATUS_VALUES as readonly string[]).includes(part),
+      )
+      .join(',');
+  });
 
   const programsQuery = useQuery({
     queryKey: ['programs', 'faculty-scope'],
@@ -33,13 +56,15 @@ export function FacultySubmissionsPage() {
       search,
       programId,
       status,
+      statusGroup,
       overdueFilter,
     ],
     queryFn: async () => {
       const params = new URLSearchParams({ limit: '50' });
       if (search.trim()) params.set('search', search.trim());
       if (programId !== 'all') params.set('programId', programId);
-      if (status !== 'all') params.set('status', status);
+      if (statusGroup) params.set('statuses', statusGroup);
+      else if (status !== 'all') params.set('status', status);
       if (overdueFilter !== 'all') params.set('isOverdue', overdueFilter);
       const res = await apiRequest<SubmissionDto[]>(
         `/submissions?${params.toString()}`,
@@ -72,6 +97,7 @@ export function FacultySubmissionsPage() {
         emptyDescriptionAr="ستظهر هنا جميع طلبات الوثائق المرتبطة بكليتك وبرامجها فور إعلانها من مركز الجودة."
         actionLabelAr="فتح ورفع الوثيقة"
         filtersBar={
+          <div className="space-y-3">
           <div className="grid gap-3 md:grid-cols-5">
             <div className="relative md:col-span-2">
               <Search
@@ -103,7 +129,10 @@ export function FacultySubmissionsPage() {
             <Select
               aria-label="تصفية حسب حالة التسليم"
               value={status}
-              onChange={(e) => setStatus(e.target.value)}
+              onChange={(e) => {
+                setStatus(e.target.value);
+                setStatusGroup('');
+              }}
             >
               <option value="all">كل الحالات</option>
               {SUBMISSION_STATUS_VALUES.map((val) => (
@@ -122,6 +151,13 @@ export function FacultySubmissionsPage() {
               <option value="true">المتأخرة فقط</option>
               <option value="false">غير المتأخرة</option>
             </Select>
+          </div>
+          {statusGroup ? (
+            <p className="text-xs font-semibold text-[#475569]">
+              بتعرض دلوقتي مجموعة حالات «لسه شغالة» جاية من لوحة الكلية —
+              اختيار أي حالة من قايمة الحالة فوق يلغي تصفية المجموعة.
+            </p>
+          ) : null}
           </div>
         }
       />

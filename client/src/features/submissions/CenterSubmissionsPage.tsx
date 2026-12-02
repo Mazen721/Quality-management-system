@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Search, UserPlus } from 'lucide-react';
 import {
@@ -20,7 +21,30 @@ export function CenterSubmissionsPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [facultyId, setFacultyId] = useState('all');
-  const [status, setStatus] = useState('all');
+  const [searchParams] = useSearchParams();
+  const [status, setStatus] = useState(() => {
+    const fromUrl = searchParams.get('status');
+    return fromUrl &&
+      (SUBMISSION_STATUS_VALUES as readonly string[]).includes(fromUrl)
+      ? fromUrl
+      : 'all';
+  });
+  const [overdueOnly, setOverdueOnly] = useState(
+    () => searchParams.get('isOverdue') === 'true',
+  );
+  // Dashboard KPI cards deep-link here with ?statuses=A,B,C for the
+  // in-progress group; keep only values that are real submission statuses.
+  const [statusGroup, setStatusGroup] = useState(() => {
+    const raw = searchParams.get('statuses');
+    if (!raw) return '';
+    return raw
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) =>
+        (SUBMISSION_STATUS_VALUES as readonly string[]).includes(part),
+      )
+      .join(',');
+  });
   const [reassignmentOnly, setReassignmentOnly] = useState(false);
   const [routingTarget, setRoutingTarget] = useState<SubmissionDto | null>(
     null,
@@ -42,14 +66,18 @@ export function CenterSubmissionsPage() {
       search,
       facultyId,
       status,
+      statusGroup,
       reassignmentOnly,
+      overdueOnly,
     ],
     queryFn: async () => {
       const params = new URLSearchParams({ limit: '50' });
       if (search.trim()) params.set('search', search.trim());
       if (facultyId !== 'all') params.set('facultyId', facultyId);
-      if (status !== 'all') params.set('status', status);
+      if (statusGroup) params.set('statuses', statusGroup);
+      else if (status !== 'all') params.set('status', status);
       if (reassignmentOnly) params.set('requiresReviewerReassignment', 'true');
+      if (overdueOnly) params.set('isOverdue', 'true');
       const res = await apiRequest<SubmissionDto[]>(
         `/submissions?${params.toString()}`,
       );
@@ -177,7 +205,10 @@ export function CenterSubmissionsPage() {
               <Select
                 aria-label="تصفية حسب الحالة"
                 value={status}
-                onChange={(e) => setStatus(e.target.value)}
+                onChange={(e) => {
+                  setStatus(e.target.value);
+                  setStatusGroup('');
+                }}
               >
                 <option value="all">كل الحالات</option>
                 {SUBMISSION_STATUS_VALUES.map((val) => (
@@ -187,6 +218,13 @@ export function CenterSubmissionsPage() {
                 ))}
               </Select>
             </div>
+
+            {statusGroup ? (
+              <p className="text-xs font-semibold text-[#475569]">
+                بتعرض دلوقتي مجموعة حالات «لسه شغالة» جاية من لوحة الجامعة —
+                اختيار أي حالة من قايمة الحالة فوق يلغي تصفية المجموعة.
+              </p>
+            ) : null}
 
             <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold text-navy-dark">
               <input

@@ -263,7 +263,9 @@ async function buildSubmissionListFilter(
   if (query.targetType) {
     clauses.push({ targetType: query.targetType });
   }
-  if (query.status) {
+  if (query.statuses && query.statuses.length > 0) {
+    clauses.push({ status: { $in: query.statuses } });
+  } else if (query.status) {
     clauses.push({ status: query.status });
   } else if (query.reviewBucket === 'pending') {
     clauses.push({ status: SUBMISSION_STATUSES.UNDER_REVIEW });

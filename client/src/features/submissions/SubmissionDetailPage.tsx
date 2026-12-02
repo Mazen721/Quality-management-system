@@ -5,6 +5,7 @@ import {
   AlertCircle,
   ArrowRight,
   Award,
+  Check,
   CheckCircle2,
   FolderCheck,
   Lock,
@@ -37,6 +38,7 @@ import { formatArabicDateTime } from '@/features/events/event-formatters';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import { AssignReviewerModal } from './AssignReviewerModal';
 import { StatusTransitionModal } from './StatusTransitionModal';
+import { StatusDotWord } from './SubmissionsTableCard';
 import {
   InactiveReviewerAlertBadge,
   SubmissionTargetBadge,
@@ -55,13 +57,111 @@ function getActionButtonVariant(
   if (action.toStatus === SUBMISSION_STATUSES.REVIEWED) {
     return 'primary';
   }
-  if (
-    action.toStatus === SUBMISSION_STATUSES.REJECTED ||
-    action.toStatus === SUBMISSION_STATUSES.CANCELLED
-  ) {
+  if (action.toStatus === SUBMISSION_STATUSES.REJECTED) {
     return 'danger';
   }
   return 'secondary';
+}
+
+
+const JOURNEY_STEPS_AR = [
+  'الكلية ترفع الملف',
+  'المركز يوجّهه لمراجع',
+  'المراجع يراجع',
+  'الاعتماد الأخير',
+] as const;
+
+function journeyState(status: string): { current: number; noteAr: string } {
+  switch (status) {
+    case 'REQUIRED':
+      return { current: 0, noteAr: 'الملف لسه عند الكلية — مستني يترفع.' };
+    case 'UPLOADED_READY':
+      return {
+        current: 1,
+        noteAr: 'الملف اترفع ووصل المركز — مستني يتوجّه لمراجع.',
+      };
+    case 'UNDER_REVIEW':
+      return { current: 2, noteAr: 'الملف عند المراجع دلوقتي — بيتراجع.' };
+    case 'REVIEWED':
+      return {
+        current: 3,
+        noteAr: 'المراجع خلّص وقبله — مستني الاعتماد الأخير من المركز.',
+      };
+    case 'NEEDS_MODIFICATION':
+      return {
+        current: 0,
+        noteAr: 'الملف رجع للكلية عشان يتعدّل ويترفع من جديد.',
+      };
+    case 'FINALLY_APPROVED':
+      return { current: 4, noteAr: 'الملف خلّص رحلته كلها واتعتمد نهائياً.' };
+    case 'REJECTED':
+      return {
+        current: 2,
+        noteAr: 'الملف اترفض — شوف آخر ملاحظة تحت عشان تعرف السبب.',
+      };
+    case 'CANCELLED':
+      return { current: 0, noteAr: 'الملف ده اتلغى ومش مطلوب خلاص.' };
+    default:
+      return { current: 0, noteAr: '' };
+  }
+}
+
+function JourneyStrip({ status }: { status: string }) {
+  const { current, noteAr } = journeyState(status);
+  return (
+    <div className="border-t border-[#f1f5f9] px-4 py-4 lg:px-6">
+      <div className="flex items-start">
+        {JOURNEY_STEPS_AR.map((labelAr, idx) => {
+          const done = idx < current;
+          const isCurrent = idx === current;
+          return (
+            <div
+              key={labelAr}
+              className="relative flex flex-1 flex-col items-center text-center"
+            >
+              {idx > 0 && idx < JOURNEY_STEPS_AR.length - 1 ? (
+                <span
+                  className={`absolute top-4 right-1/2 h-0.5 w-full ${
+                    idx <= current ? 'bg-navy' : 'bg-[#e2e8f0]'
+                  }`}
+                  aria-hidden="true"
+                />
+              ) : null}
+              <span
+                className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full text-xs font-extrabold ${
+                  done
+                    ? 'bg-navy text-white'
+                    : isCurrent
+                      ? 'bg-gold text-white ring-4 ring-[#f0e3b2]'
+                      : 'bg-[#e2e8f0] text-[#64748b]'
+                }`}
+              >
+                {done ? (
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  idx + 1
+                )}
+              </span>
+              <span
+                className={`mt-1.5 px-1 text-[0.6875rem] leading-snug font-bold lg:text-xs ${
+                  isCurrent
+                    ? 'text-navy-dark'
+                    : done
+                      ? 'text-navy'
+                      : 'text-[#94a3b8]'
+                }`}
+              >
+                {labelAr}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-center text-sm font-semibold text-[#475569]">
+        {noteAr}
+      </p>
+    </div>
+  );
 }
 
 export function SubmissionDetailPage() {
@@ -324,14 +424,11 @@ export function SubmissionDetailPage() {
       <Card>
         <CardHeader className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge status={detail.status} isOverdue={detail.isOverdue} />
-            {detail.isOverdue ? <StatusBadge overdueOnly /> : null}
+            <StatusDotWord status={detail.status} />
+            {detail.isOverdue ? (
+              <span className="text-xs font-bold text-[#be123c]">متأخر</span>
+            ) : null}
             <EventPriorityBadge priority={detail.event.priority} />
-            <EventClosureBadge isClosed={detail.event.isClosed} />
-            <SubmissionTargetBadge
-              targetType={detail.targetType}
-              programNameAr={detail.programNameAr}
-            />
             {detail.requiresReviewerReassignment ? (
               <InactiveReviewerAlertBadge />
             ) : null}
@@ -342,6 +439,8 @@ export function SubmissionDetailPage() {
           </CardTitle>
           <p className="text-sm text-[#475569]">{detail.event.descriptionAr}</p>
         </CardHeader>
+
+        <JourneyStrip status={detail.status} />
 
         <CardContent className="grid gap-4 border-t border-[#f1f5f9] pt-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
           <div>
@@ -369,44 +468,45 @@ export function SubmissionDetailPage() {
             </strong>
           </div>
         </CardContent>
-      </Card>
 
-      {(detail.canAssignReviewer || detail.allowedActions.length > 0) &&
-      !detail.event.isClosed ? (
-        <section className="qms-card p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-navy-dark">
-                إجراءات سير العمل والمراجعة
-              </h2>
-              <p className="text-xs text-[#64748b]">
-                الإجراءات المتاحة حالياً بناءً على دورك الوظيفي وحالة التسليم.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {detail.canAssignReviewer ? (
-                <Button
-                  type="button"
-                  variant={
-                    detail.requiresReviewerReassignment ? 'gold' : 'primary'
-                  }
-                  onClick={() => setAssignModalOpen(true)}
-                >
-                  <UserPlus className="h-4 w-4" aria-hidden="true" />
-                  <span>
-                    {detail.assignedReviewerId
-                      ? 'إعادة توجيه المراجع'
-                      : 'توجيه لمراجع'}
-                  </span>
-                </Button>
-              ) : null}
-
-              {detail.allowedActions.map((action) => (
+        {(detail.canAssignReviewer || detail.allowedActions.length > 0) &&
+        !detail.event.isClosed ? (
+          <div className="flex flex-wrap items-center gap-2 border-t border-[#f1f5f9] px-4 py-3.5 lg:px-6">
+            <span className="text-xs font-bold text-[#64748b]">
+              اللي تقدر تعمله دلوقتي:
+            </span>
+            {detail.canAssignReviewer ? (
+              <Button
+                type="button"
+                variant={
+                  detail.requiresReviewerReassignment ? 'gold' : 'primary'
+                }
+                onClick={() => setAssignModalOpen(true)}
+              >
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {detail.assignedReviewerId
+                    ? 'إعادة توجيه المراجع'
+                    : 'توجيه لمراجع'}
+                </span>
+              </Button>
+            ) : null}
+            {detail.allowedActions.map((action) => {
+              const variant = getActionButtonVariant(action);
+              return (
                 <Button
                   key={action.toStatus}
                   type="button"
-                  variant={getActionButtonVariant(action)}
+                  variant={variant}
+                  // Neutral decision buttons (بحاجة لتعديل / ملغي) sit next to
+                  // a solid red one — give them a defined border, a light
+                  // fill and a subtle shadow so they clearly read as
+                  // pressable buttons, with calm colors.
+                  className={
+                    variant === 'secondary'
+                      ? 'border-[#94a3b8] bg-[#f8fafc] shadow-sm hover:border-[#64748b] hover:bg-[#eef2f7]'
+                      : undefined
+                  }
                   onClick={() => setPendingAction(action)}
                 >
                   {action.toStatus === SUBMISSION_STATUSES.FINALLY_APPROVED ? (
@@ -418,11 +518,11 @@ export function SubmissionDetailPage() {
                       : action.labelAr}
                   </span>
                 </Button>
-              ))}
-            </div>
+              );
+            })}
           </div>
-        </section>
-      ) : null}
+        ) : null}
+      </Card>
 
       {detail.canUploadVersion ? (
         <section className="qms-card overflow-hidden">

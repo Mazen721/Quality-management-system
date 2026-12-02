@@ -2,10 +2,15 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
+  AlarmClock,
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
+  CheckCircle2,
   GraduationCap,
+  Hourglass,
   MessageSquareText,
+  TrendingUp,
 } from 'lucide-react';
 import {
   USER_ROLES,
@@ -22,15 +27,9 @@ import { EventPriorityBadge } from '@/features/events/EventBadges';
 import { formatArabicDateTime } from '@/features/events/event-formatters';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
-import {
-  DashboardKpiStrip,
-  StatusCountsStrip,
-  VisibilityModeToggle,
-} from './components/DashboardShared';
-import {
-  ComparisonBarChart,
-  StatusDistributionChart,
-} from './components/RtlCharts';
+import { VisibilityModeToggle } from './components/DashboardShared';
+import { FacultyProgressChart } from './components/FacultyProgressChart';
+import { StatusDistributionChart } from './components/RtlCharts';
 
 type SummaryViewMode = 'combined' | 'faculty' | 'program';
 
@@ -79,14 +78,10 @@ export function FacultyDashboardPage({
     );
   }
 
+  const [showAllActions, setShowAllActions] = useState(false);
+  const [showAllNotes, setShowAllNotes] = useState(false);
   const data = dashboardQuery.data;
-  const activeSummary = data
-    ? summaryScope === 'faculty'
-      ? data.facultyLevelSummary
-      : summaryScope === 'program'
-        ? data.programLevelSummary
-        : data.combinedSummary
-    : null;
+  const activeSummary = data ? data.combinedSummary : null;
 
   return (
     <div className="space-y-5">
@@ -136,47 +131,100 @@ export function FacultyDashboardPage({
         />
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#e2e8f0] bg-white p-2">
-            <span className="px-2 text-xs font-bold text-[#475569]">
-              نطاق الإجماليات المعروضة:
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  ['combined', 'الإجمالي الموحد'],
-                  ['faculty', 'مستوى الكلية فقط'],
-                  ['program', 'مستوى البرامج فقط'],
-                ] as const
-              ).map(([value, labelAr]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setSummaryScope(value)}
-                  className={cn(
-                    'min-h-[44px] rounded-[8px] px-3 py-1.5 text-xs font-semibold transition-colors lg:min-h-[36px]',
-                    summaryScope === value
-                      ? 'bg-navy text-white'
-                      : 'bg-surface-muted text-[#475569] hover:bg-navy-tint hover:text-navy-dark',
-                  )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {[
+              {
+                labelAr: 'نسبة إنجاز الكلية',
+                to: '/submissions',
+                value: `${activeSummary.completionRate}٪`,
+                captionAr: `من كل ${activeSummary.activeSlots} ملف مطلوب من كليتك وبرامجها، ${activeSummary.finallyApprovedCount} خلصوا واتعتمدوا نهائياً`,
+                icon: TrendingUp,
+                chipClass: 'bg-navy-tint text-navy',
+                valueClass: 'text-navy',
+              },
+              {
+                labelAr: 'ملفات معتمدة نهائياً',
+                to: '/submissions?status=FINALLY_APPROVED',
+                value: activeSummary.finallyApprovedCount,
+                captionAr: 'دي الملفات اللي خلصت رحلتها كلها واتقفلت',
+                icon: CheckCircle2,
+                chipClass: 'bg-[#dcfce7] text-[#15803d]',
+                valueClass: 'text-[#15803d]',
+              },
+              {
+                labelAr: 'ملفات لسه شغالة',
+                to: '/submissions?statuses=UPLOADED_READY,UNDER_REVIEW,REVIEWED',
+                value:
+                  activeSummary.uploadedReadyCount +
+                  activeSummary.underReviewCount +
+                  activeSummary.reviewedCount,
+                captionAr: 'اترفعت ولسه في المراجعة أو مستنية الاعتماد الأخير',
+                icon: Hourglass,
+                chipClass: 'bg-[#fef3c7] text-[#b45309]',
+                valueClass: 'text-[#b45309]',
+              },
+              {
+                labelAr: 'ملفات متأخرة',
+                to: '/submissions?isOverdue=true',
+                value: activeSummary.overdueCount,
+                captionAr: 'عدى معاد تسليمها ولسه ما خلصتش — دي أهم حاجة تتابعها',
+                icon: AlarmClock,
+                chipClass: 'bg-[#ffe4e6] text-[#be123c]',
+                valueClass: 'text-[#be123c]',
+              },
+            ].map((kpi) => (
+              <Link
+                key={kpi.labelAr}
+                to={kpi.to}
+                className="qms-card block p-4 transition hover:border-navy/40 hover:shadow-md"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[0.8125rem] font-bold text-[#64748b]">
+                    {kpi.labelAr}
+                  </p>
+                  <span
+                    className={`flex h-10 w-10 items-center justify-center rounded-full ${kpi.chipClass}`}
+                  >
+                    <kpi.icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                </div>
+                <p
+                  className={`tabular-nums mt-1 text-4xl font-extrabold ${kpi.valueClass}`}
                 >
-                  {labelAr}
-                </button>
-              ))}
-            </div>
+                  {kpi.value}
+                </p>
+                <p className="mt-2 border-t border-[#f1f5f9] pt-2 text-xs leading-relaxed text-[#475569]">
+                  {kpi.captionAr}
+                </p>
+                <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-navy">
+                  عرض الملفات
+                  <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                </span>
+              </Link>
+            ))}
           </div>
 
-          <DashboardKpiStrip
-            summary={activeSummary}
-            completionLabelAr="نسبة إنجاز الكلية"
-          />
-
-          <StatusCountsStrip summary={activeSummary} />
+          <p className="text-xs leading-relaxed text-[#64748b]">
+            الأرقام دي للكلية وبرامجها مع بعض (
+            <span className="tabular-nums font-bold text-navy-dark">
+              {data.facultyLevelSummary.activeSlots}
+            </span>{' '}
+            ملف على مستوى الكلية و{' '}
+            <span className="tabular-nums font-bold text-navy-dark">
+              {data.programLevelSummary.activeSlots}
+            </span>{' '}
+            على مستوى البرامج) — وتفاصيل كل برنامج لوحده في الرسمة والجدول اللي
+            تحت.
+          </p>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <StatusDistributionChart summary={activeSummary} />
-            <ComparisonBarChart
-              titleAr="مقارنة جاهزية البرامج الأكاديمية"
-              subtitleAr="نسبة الاعتماد النهائي لكل برنامج أكاديمي بالكلية"
+            <StatusDistributionChart
+              summary={activeSummary}
+              centerCaptionAr="ملف في الكلية"
+            />
+            <FacultyProgressChart
+              titleAr="نسبة إنجاز كل برنامج"
+              captionAr="كل سطر = برنامج في كليتك، وطول الشريط اللي قدام اسمه = نسبة ملفاته اللي خلصت واتعتمدت نهائياً، والرقم اللي في آخر الشريط هو النسبة بالظبط."
               items={data.programComparison.map((p) => ({
                 nameAr: p.nameAr,
                 completionRate: p.readinessScore,
@@ -336,7 +384,10 @@ export function FacultyDashboardPage({
                 </div>
               ) : (
                 <div className="divide-y divide-[#e2e8f0]">
-                  {data.pendingActionItems.map((item) => (
+                  {(showAllActions
+                    ? data.pendingActionItems
+                    : data.pendingActionItems.slice(0, 5)
+                  ).map((item) => (
                     <Link
                       key={item.submissionId}
                       to={`/submissions/${item.submissionId}`}
@@ -366,6 +417,17 @@ export function FacultyDashboardPage({
                   ))}
                 </div>
               )}
+              {data.pendingActionItems.length > 5 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllActions((v) => !v)}
+                  className="block w-full border-t border-[#e2e8f0] bg-surface-muted/60 px-4 py-3 text-center text-xs font-bold text-navy transition-colors hover:bg-navy-tint"
+                >
+                  {showAllActions
+                    ? 'عرض أقل'
+                    : `لسه في ${data.pendingActionItems.length - 5} إجراء كمان — عرض الكل`}
+                </button>
+              ) : null}
             </section>
 
             <section className="qms-card overflow-hidden">
@@ -385,7 +447,10 @@ export function FacultyDashboardPage({
                 </div>
               ) : (
                 <div className="divide-y divide-[#e2e8f0]">
-                  {data.recentNotes.map((note) => (
+                  {(showAllNotes
+                    ? data.recentNotes
+                    : data.recentNotes.slice(0, 5)
+                  ).map((note) => (
                     <Link
                       key={note.id}
                       to={`/submissions/${note.submissionId}`}
@@ -415,6 +480,17 @@ export function FacultyDashboardPage({
                   ))}
                 </div>
               )}
+              {data.recentNotes.length > 5 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllNotes((v) => !v)}
+                  className="block w-full border-t border-[#e2e8f0] bg-surface-muted/60 px-4 py-3 text-center text-xs font-bold text-navy transition-colors hover:bg-navy-tint"
+                >
+                  {showAllNotes
+                    ? 'عرض أقل'
+                    : `لسه في ${data.recentNotes.length - 5} ملاحظة كمان — عرض الكل`}
+                </button>
+              ) : null}
             </section>
           </div>
         </>

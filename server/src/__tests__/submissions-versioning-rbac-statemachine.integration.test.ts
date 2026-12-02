@@ -539,4 +539,68 @@ describe('Phase 4 integration: versioned uploads, storage immutability, RBAC sco
       SUBMISSION_STATUSES.UPLOADED_READY,
     );
   });
+
+  it('filters the submissions list by a comma-separated statuses group', async () => {
+    const centerToken = await demoSignIn('center.director@mnu.edu.eg');
+    const engToken = await demoSignIn('eng.quality@mnu.edu.eg');
+
+    const event = await createVisibleEngEvent(centerToken);
+    const submissionId = event.submissions[0]!.id;
+
+    // Fresh submission is REQUIRED: it matches a group containing REQUIRED…
+    const groupHit = await request(app)
+      .get('/api/submissions?statuses=REQUIRED,UPLOADED_READY')
+      .set('Authorization', `Bearer ${centerToken}`);
+    expect(groupHit.status).toBe(200);
+    expect(
+      (groupHit.body.data as SubmissionDto[]).map((s) => s.id),
+    ).toContain(submissionId);
+
+    // …but not the in-progress group the dashboard KPI cards link to.
+    const groupMiss = await request(app)
+      .get('/api/submissions?statuses=UPLOADED_READY,UNDER_REVIEW,REVIEWED')
+      .set('Authorization', `Bearer ${centerToken}`);
+    expect(groupMiss.status).toBe(200);
+    expect(
+      (groupMiss.body.data as SubmissionDto[]).map((s) => s.id),
+    ).not.toContain(submissionId);
+
+    // After upload the submission moves into the in-progress group.
+    const uploadRes = await request(app)
+      .post(`/api/submissions/${submissionId}/versions`)
+      .set('Authorization', `Bearer ${engToken}`)
+      .attach('file', buildMinimalPdfBuffer('v1'), 'study-v1.pdf')
+      .field('uploadNoteAr', 'الإصدار المبدئي للمراجعة');
+    expect(uploadRes.status).toBe(201);
+
+    const inProgress = await request(app)
+      .get('/api/submissions?statuses=UPLOADED_READY,UNDER_REVIEW,REVIEWED')
+      .set('Authorization', `Bearer ${centerToken}`);
+    expect(inProgress.status).toBe(200);
+    const inProgressItems = inProgress.body.data as SubmissionDto[];
+    expect(inProgressItems.map((s) => s.id)).toContain(submissionId);
+    expect(
+      inProgressItems.every(
+        (s) =>
+          s.status === SUBMISSION_STATUSES.UPLOADED_READY ||
+          s.status === SUBMISSION_STATUSES.UNDER_REVIEW ||
+          s.status === SUBMISSION_STATUSES.REVIEWED,
+      ),
+    ).toBe(true);
+
+    // The single-status filter keeps working unchanged.
+    const single = await request(app)
+      .get('/api/submissions?status=UPLOADED_READY')
+      .set('Authorization', `Bearer ${centerToken}`);
+    expect(single.status).toBe(200);
+    expect((single.body.data as SubmissionDto[]).map((s) => s.id)).toContain(
+      submissionId,
+    );
+
+    // Unknown status values in the group are rejected as a bad query.
+    const invalid = await request(app)
+      .get('/api/submissions?statuses=UPLOADED_READY,NOPE')
+      .set('Authorization', `Bearer ${centerToken}`);
+    expect(invalid.status).toBe(400);
+  });
 });

@@ -1,7 +1,16 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, ArrowLeft, Building2, Clock } from 'lucide-react';
+import {
+  AlarmClock,
+  AlertCircle,
+  ArrowLeft,
+  Building2,
+  CheckCircle2,
+  Clock,
+  Hourglass,
+  TrendingUp,
+} from 'lucide-react';
 import type {
   DashboardVisibilityMode,
   UniversityDashboardDto,
@@ -13,15 +22,9 @@ import { Button } from '@/components/ui/button';
 import { EventPriorityBadge } from '@/features/events/EventBadges';
 import { formatArabicDateTime } from '@/features/events/event-formatters';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
-import {
-  DashboardKpiStrip,
-  StatusCountsStrip,
-  VisibilityModeToggle,
-} from './components/DashboardShared';
-import {
-  ComparisonBarChart,
-  StatusDistributionChart,
-} from './components/RtlCharts';
+import { VisibilityModeToggle } from './components/DashboardShared';
+import { FacultyProgressChart } from './components/FacultyProgressChart';
+import { StatusDistributionChart } from './components/RtlCharts';
 
 function formatDueDeltaAr(dueDateIso: string, isClosed: boolean): string {
   if (isClosed) return 'حدث مغلق';
@@ -51,6 +54,7 @@ export function UniversityDashboardPage() {
     },
   });
 
+  const [showAllUrgent, setShowAllUrgent] = useState(false);
   const data = dashboardQuery.data;
 
   return (
@@ -88,17 +92,82 @@ export function UniversityDashboardPage() {
         />
       ) : (
         <>
-          <DashboardKpiStrip summary={data.summary} />
-
-          <StatusCountsStrip summary={data.summary} />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {[
+              {
+                labelAr: 'نسبة الإنجاز العام',
+                to: '/submissions',
+                value: `${data.summary.completionRate}٪`,
+                captionAr: `من كل ${data.summary.activeSlots} ملف مطلوب من الكليات، ${data.summary.finallyApprovedCount} خلصوا واتعتمدوا نهائياً`,
+                icon: TrendingUp,
+                chipClass: 'bg-navy-tint text-navy',
+                valueClass: 'text-navy',
+              },
+              {
+                labelAr: 'ملفات معتمدة نهائياً',
+                to: '/submissions?status=FINALLY_APPROVED',
+                value: data.summary.finallyApprovedCount,
+                captionAr: 'دي الملفات اللي خلصت رحلتها كلها واتقفلت',
+                icon: CheckCircle2,
+                chipClass: 'bg-[#dcfce7] text-[#15803d]',
+                valueClass: 'text-[#15803d]',
+              },
+              {
+                labelAr: 'ملفات لسه شغالة',
+                to: '/submissions?statuses=UPLOADED_READY,UNDER_REVIEW,REVIEWED',
+                value:
+                  data.summary.uploadedReadyCount +
+                  data.summary.underReviewCount +
+                  data.summary.reviewedCount,
+                captionAr: 'اترفعت ولسه في المراجعة أو مستنية الاعتماد الأخير',
+                icon: Hourglass,
+                chipClass: 'bg-[#fef3c7] text-[#b45309]',
+                valueClass: 'text-[#a16207]',
+              },
+              {
+                labelAr: 'ملفات متأخرة',
+                to: '/submissions?isOverdue=true',
+                value: data.summary.overdueCount,
+                captionAr: 'عدى معاد تسليمها ولسه ما خلصتش — دي أهم حاجة تتابعها',
+                icon: AlarmClock,
+                chipClass: 'bg-[#ffe4e6] text-[#be123c]',
+                valueClass: 'text-[#be123c]',
+              },
+            ].map((kpi) => (
+              <Link
+                key={kpi.labelAr}
+                to={kpi.to}
+                className="qms-card block p-4 transition hover:border-navy/40 hover:shadow-md"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[0.8125rem] font-bold text-[#64748b]">
+                    {kpi.labelAr}
+                  </p>
+                  <span
+                    className={`flex h-10 w-10 items-center justify-center rounded-full ${kpi.chipClass}`}
+                  >
+                    <kpi.icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                </div>
+                <p
+                  className={`tabular-nums mt-1 text-4xl font-extrabold ${kpi.valueClass}`}
+                >
+                  {kpi.value}
+                </p>
+                <p className="mt-2 border-t border-[#f1f5f9] pt-2 text-xs leading-relaxed text-[#475569]">
+                  {kpi.captionAr}
+                </p>
+                <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-navy">
+                  عرض الملفات
+                  <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                </span>
+              </Link>
+            ))}
+          </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <StatusDistributionChart summary={data.summary} />
-            <ComparisonBarChart
-              titleAr="مقارنة نسب الإنجاز بين الكليات"
-              subtitleAr="نسبة التسليمات المعتمدة نهائياً من إجمالي التسليمات النشطة"
-              items={data.facultyComparison}
-            />
+            <FacultyProgressChart items={data.facultyComparison} />
           </div>
 
           <section className="qms-card overflow-hidden">
@@ -130,7 +199,10 @@ export function UniversityDashboardPage() {
               </div>
             ) : (
               <div className="divide-y divide-[#e2e8f0]">
-                {data.urgentOverdueEvents.map((eventItem) => (
+                {(showAllUrgent
+                    ? data.urgentOverdueEvents
+                    : data.urgentOverdueEvents.slice(0, 5)
+                  ).map((eventItem) => (
                   <div
                     key={eventItem.id}
                     className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between lg:px-5"
@@ -186,6 +258,17 @@ export function UniversityDashboardPage() {
                 ))}
               </div>
             )}
+            {data.urgentOverdueEvents.length > 5 ? (
+              <button
+                type="button"
+                onClick={() => setShowAllUrgent((v) => !v)}
+                className="block w-full border-t border-[#e2e8f0] bg-surface-muted/60 px-4 py-3 text-center text-xs font-bold text-navy transition-colors hover:bg-navy-tint"
+              >
+                {showAllUrgent
+                  ? 'عرض أقل'
+                  : `لسه في ${data.urgentOverdueEvents.length - 5} حدث كمان — عرض الكل`}
+              </button>
+            ) : null}
           </section>
 
           <section className="qms-card overflow-hidden">

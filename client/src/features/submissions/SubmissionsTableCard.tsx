@@ -1,7 +1,11 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { FolderCheck } from 'lucide-react';
-import type { SubmissionDto } from '@qms/shared';
+import {
+  SUBMISSION_STATUS_LABELS_AR,
+  type SubmissionDto,
+  type SubmissionStatus,
+} from '@qms/shared';
 import { BidiText } from '@/components/shared/BidiText';
 import { EmptyStateCard } from '@/components/shared/EmptyStateCard';
 import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
@@ -28,6 +32,88 @@ export interface SubmissionsTableCardProps {
   actionLabelAr?: string;
   renderExtraActions?: (submission: SubmissionDto) => ReactNode;
   filtersBar: ReactNode;
+}
+
+
+const STATUS_DOT_COLORS: Record<string, string> = {
+  REQUIRED: '#94a3b8',
+  UPLOADED_READY: '#c9a227',
+  UNDER_REVIEW: '#2563eb',
+  REVIEWED: '#16a34a',
+  FINALLY_APPROVED: '#122f4a',
+  NEEDS_MODIFICATION: '#ea580c',
+  REJECTED: '#dc2626',
+  CANCELLED: '#cbd5e1',
+};
+
+const STATUS_WORD_OVERRIDES_AR: Record<string, string> = {
+  REVIEWED: 'مقبول من المراجع',
+};
+
+function nextStepAr(item: SubmissionDto, isCenterView: boolean): string {
+  switch (item.status) {
+    case 'REQUIRED':
+      return 'مستني الكلية ترفع الملف';
+    case 'UPLOADED_READY':
+      return isCenterView
+        ? 'عندك انت: وجّهه لمراجع عشان تبدأ مراجعته'
+        : 'اترفع وخلص من عندك — مستني المركز يوجّهه لمراجع';
+    case 'UNDER_REVIEW':
+      return item.assignedReviewer
+        ? `عند المراجع (${item.assignedReviewer.fullNameAr}) — مستني يخلص`
+        : 'عند المراجع — مستني يخلص';
+    case 'REVIEWED':
+      return isCenterView
+        ? 'المراجع قبله — مستني اعتمادك الأخير'
+        : 'المراجع قبله — مستني اعتماد المركز الأخير';
+    case 'NEEDS_MODIFICATION':
+      return isCenterView
+        ? 'راجع للكلية عشان تعدّله وترفع نسخة جديدة'
+        : 'محتاج تعديل منك: عدّل وارفع نسخة جديدة';
+    case 'REJECTED':
+      return 'اترفض — افتح التفاصيل عشان تشوف السبب';
+    case 'FINALLY_APPROVED':
+      return 'خلص رحلته كلها واتقفل';
+    case 'CANCELLED':
+      return 'اتلغى ومش مطلوب خلاص';
+    default:
+      return '';
+  }
+}
+
+function daysWordAr(n: number): string {
+  if (n === 1) return 'يوم';
+  if (n === 2) return 'يومين';
+  if (n >= 3 && n <= 10) return 'أيام';
+  return 'يوم';
+}
+
+function dueLabelAr(dueDate: string, isOverdue: boolean): string {
+  const now = new Date();
+  const due = new Date(dueDate);
+  const startOfDay = (d: Date) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startOfDay(due) - startOfDay(now)) / 86400000);
+  if (isOverdue || diffDays < 0) {
+    const n = Math.abs(diffDays);
+    return n === 0 ? 'متأخر من النهارده' : `متأخر بـ ${n} ${daysWordAr(n)}`;
+  }
+  if (diffDays === 0) return 'النهارده آخر معاد';
+  if (diffDays === 1) return 'بكرة آخر معاد';
+  return `باقي ${diffDays} ${daysWordAr(diffDays)}`;
+}
+
+export function StatusDotWord({ status }: { status: SubmissionStatus }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[0.8125rem] font-bold text-navy-dark">
+      <span
+        className="h-2.5 w-2.5 shrink-0 rounded-full"
+        style={{ backgroundColor: STATUS_DOT_COLORS[status] ?? '#94a3b8' }}
+      />
+      {STATUS_WORD_OVERRIDES_AR[status] ??
+        SUBMISSION_STATUS_LABELS_AR[status]}
+    </span>
+  );
 }
 
 export function SubmissionsTableCard({
@@ -147,13 +233,17 @@ export function SubmissionsTableCard({
                     ) : null}
 
                     <td className="px-4 py-3.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <StatusBadge
-                          status={item.status}
-                          isOverdue={item.isOverdue}
-                        />
-                        {item.isOverdue ? <StatusBadge overdueOnly /> : null}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusDotWord status={item.status} />
+                        {item.isOverdue ? (
+                          <span className="text-xs font-bold text-[#be123c]">
+                            متأخر
+                          </span>
+                        ) : null}
                       </div>
+                      <p className="mt-1.5 max-w-[240px] text-xs leading-relaxed text-[#475569]">
+                        {nextStepAr(item, showReviewerColumn)}
+                      </p>
                       <div className="mt-1 text-xs tabular-nums text-[#64748b]">
                         الإصدار:{' '}
                         {item.currentVersionNumber > 0 ? (
@@ -166,8 +256,19 @@ export function SubmissionsTableCard({
                       </div>
                     </td>
 
-                    <td className="px-4 py-3.5 tabular-nums text-xs text-[#475569]">
-                      {formatArabicDateTime(item.event.dueDate)}
+                    <td className="px-4 py-3.5">
+                      <div
+                        className={`text-[0.8125rem] font-bold ${
+                          item.isOverdue
+                            ? 'text-[#be123c]'
+                            : 'text-navy-dark'
+                        }`}
+                      >
+                        {dueLabelAr(item.event.dueDate, item.isOverdue)}
+                      </div>
+                      <div className="tabular-nums mt-0.5 text-xs text-[#64748b]">
+                        {formatArabicDateTime(item.event.dueDate)}
+                      </div>
                     </td>
 
                     <td className="px-4 py-3.5 text-end">
@@ -197,10 +298,7 @@ export function SubmissionsTableCard({
                     targetType={item.targetType}
                     programNameAr={item.programNameAr}
                   />
-                  <StatusBadge
-                    status={item.status}
-                    isOverdue={item.isOverdue}
-                  />
+                  <StatusDotWord status={item.status} />
                 </div>
 
                 <div>
@@ -216,7 +314,6 @@ export function SubmissionsTableCard({
                       <span>• {item.facultyNameAr}</span>
                     ) : null}
                     <EventPriorityBadge priority={item.event.priority} />
-                    {item.isOverdue ? <StatusBadge overdueOnly /> : null}
                   </div>
                 </div>
 
@@ -252,11 +349,22 @@ export function SubmissionsTableCard({
                   </div>
                   <div>
                     <span className="block text-[#64748b]">الاستحقاق</span>
-                    <span className="tabular-nums font-medium text-navy-dark">
+                    <span
+                      className={`font-bold ${
+                        item.isOverdue ? 'text-[#be123c]' : 'text-navy-dark'
+                      }`}
+                    >
+                      {dueLabelAr(item.event.dueDate, item.isOverdue)}
+                    </span>
+                    <span className="tabular-nums block text-[0.6875rem] text-[#64748b]">
                       {formatArabicDateTime(item.event.dueDate)}
                     </span>
                   </div>
                 </div>
+
+                <p className="text-xs leading-relaxed text-[#475569]">
+                  {nextStepAr(item, showReviewerColumn)}
+                </p>
 
                 <div className="flex flex-wrap gap-2 border-t border-[#f1f5f9] pt-2.5">
                   {renderExtraActions?.(item)}

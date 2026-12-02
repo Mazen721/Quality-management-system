@@ -88,6 +88,7 @@ function EmptyChartNotice() {
 export interface StatusDistributionChartProps {
   summary: DashboardSummaryCountsDto;
   titleAr?: string;
+  centerCaptionAr?: string;
 }
 
 const STATUS_CHART_PALETTE = [
@@ -136,6 +137,7 @@ const STATUS_CHART_PALETTE = [
 export function StatusDistributionChart({
   summary,
   titleAr = 'توزيع حالات التسليم',
+  centerCaptionAr = 'ملف في الجامعة',
 }: StatusDistributionChartProps) {
   const segments = STATUS_CHART_PALETTE.map((item) => ({
     name: item.labelAr,
@@ -153,12 +155,24 @@ export function StatusDistributionChart({
           الإجمالي: {summary.totalSlots}
         </span>
       </div>
+      <p className="mt-1 text-xs leading-relaxed text-[#64748b]">
+        الدايرة متقسمة على حسب الملفات واقفة فين دلوقتي — كل لون = حالة، وتحت
+        الرسمة مكتوب اسم كل حالة وعدد ملفاتها.
+      </p>
 
       {segments.length === 0 ? (
         <EmptyChartNotice />
       ) : (
         <div className="space-y-4">
-          <div className="h-[220px] w-full">
+          <div className="relative h-[220px] w-full">
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+              <span className="tabular-nums text-3xl font-extrabold text-navy">
+                {summary.totalSlots}
+              </span>
+              <span className="text-[0.6875rem] font-bold text-[#64748b]">
+                {centerCaptionAr}
+              </span>
+            </div>
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
@@ -167,6 +181,7 @@ export function StatusDistributionChart({
                   nameKey="name"
                   cx="50%"
                   cy="50%"
+                  isAnimationActive={false}
                   innerRadius={52}
                   outerRadius={84}
                   paddingAngle={2}

@@ -77,6 +77,27 @@ export const submissionListQuerySchema = paginationQuerySchema.extend({
   programId: objectIdSchema.optional(),
   targetType: submissionTargetTypeEnum.optional(),
   status: submissionStatusEnum.optional(),
+  // Multi-status filter as one comma-separated query value
+  // (?statuses=UPLOADED_READY,UNDER_REVIEW,REVIEWED), used by the dashboard
+  // KPI deep-links. Validated into a real SubmissionStatus array; when
+  // present it takes precedence over the single `status` filter.
+  statuses: z
+    .string()
+    .trim()
+    .max(255)
+    .transform((value) =>
+      value
+        .split(',')
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0),
+    )
+    .pipe(
+      z
+        .array(submissionStatusEnum)
+        .min(1, 'قائمة الحالات يجب أن تحتوي على حالة واحدة على الأقل.')
+        .max(SUBMISSION_STATUS_VALUES.length),
+    )
+    .optional(),
   priority: eventPriorityEnum.optional(),
   isOverdue: booleanQueryParamSchema('التأخير'),
   requiresReviewerReassignment: booleanQueryParamSchema('إعادة التوجيه'),
