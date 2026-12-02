@@ -503,7 +503,8 @@ describe('Phase 7 cross-cutting integration: security hardening, dashboard isola
     expect(crossFacultyPdf.status).toBe(403);
     expect(crossFacultyPdf.body.error.code).toBe(API_ERROR_CODES.FORBIDDEN_SCOPE);
 
-    // Audit-log exports: allowed for SYSTEM_ADMIN & CENTER_ADMIN, denied for director & reviewer
+    // Audit-log exports: SYSTEM_ADMIN ONLY (owner decision 2026-12-01),
+    // denied for centre admin, director & reviewer
     const auditExcelRes = await request(app)
       .get('/api/audit-logs/export/excel')
       .set('Authorization', `Bearer ${sysAdminToken}`)
@@ -516,11 +517,19 @@ describe('Phase 7 cross-cutting integration: security hardening, dashboard isola
 
     const auditPdfRes = await request(app)
       .get('/api/audit-logs/export/pdf')
-      .set('Authorization', `Bearer ${centerToken}`)
+      .set('Authorization', `Bearer ${sysAdminToken}`)
       .buffer(true)
       .parse(binaryResponseParser);
     expect(auditPdfRes.status).toBe(200);
     expect((auditPdfRes.body as Buffer).subarray(0, 5).toString('utf8')).toBe('%PDF-');
+
+    const centreDeniedAuditExport = await request(app)
+      .get('/api/audit-logs/export/pdf')
+      .set('Authorization', `Bearer ${centerToken}`);
+    expect(centreDeniedAuditExport.status).toBe(403);
+    expect(centreDeniedAuditExport.body.error.code).toBe(
+      API_ERROR_CODES.FORBIDDEN_ROLE,
+    );
 
     const deniedAuditExport = await request(app)
       .get('/api/audit-logs/export/excel')
