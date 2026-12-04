@@ -213,7 +213,7 @@ describe('Phase 7 cross-cutting integration: security hardening, dashboard isola
     const reviewerToken = await demoSignIn('reviewer1@mnu.edu.eg');
 
     const engFaculty = await FacultyModel.findOne({ code: 'ENG' }).orFail();
-    const csFaculty = await FacultyModel.findOne({ code: 'CSCI' }).orFail();
+    const csFaculty = await FacultyModel.findOne({ code: 'ARTS' }).orFail();
     const engPrograms = await ProgramModel.find({
       facultyId: engFaculty._id,
       isActive: true,
@@ -429,7 +429,7 @@ describe('Phase 7 cross-cutting integration: security hardening, dashboard isola
     const sysAdminToken = await demoSignIn('admin@mnu.edu.eg');
     const reviewerToken = await demoSignIn('reviewer1@mnu.edu.eg');
     const engFaculty = await FacultyModel.findOne({ code: 'ENG' }).orFail();
-    const csFaculty = await FacultyModel.findOne({ code: 'CSCI' }).orFail();
+    const csFaculty = await FacultyModel.findOne({ code: 'ARTS' }).orFail();
 
     await request(app)
       .post('/api/events')

@@ -48,9 +48,9 @@ const SEED_FACULTIES: readonly SeedFacultyDef[] = [
     descriptionAr: 'تضم برنامج الطب والجراحة ووحدة التعليم الطبي والجودة.',
   },
   {
-    code: 'CSCI',
-    nameAr: 'كلية الحاسبات والمعلومات',
-    descriptionAr: 'تضم برامج علوم الحاسب والذكاء الاصطناعي وهندسة البرمجيات.',
+    code: 'ARTS',
+    nameAr: 'كلية الآداب والعلوم الإنسانية',
+    descriptionAr: 'تضم برامج اللغة العربية واللغة الإنجليزية والتاريخ ووحدة ضمان الجودة بالكلية.',
   },
 ];
 
@@ -74,15 +74,15 @@ const SEED_PROGRAMS: readonly SeedProgramDef[] = [
     degreeTypeAr: 'بكالوريوس',
   },
   {
-    facultyCode: 'CSCI',
-    code: 'CSCI-CS',
-    nameAr: 'برنامج علوم الحاسب',
+    facultyCode: 'ARTS',
+    code: 'ARTS-AR',
+    nameAr: 'برنامج اللغة العربية وآدابها',
     degreeTypeAr: 'بكالوريوس',
   },
   {
-    facultyCode: 'CSCI',
-    code: 'CSCI-AI',
-    nameAr: 'برنامج الذكاء الاصطناعي',
+    facultyCode: 'ARTS',
+    code: 'ARTS-EN',
+    nameAr: 'برنامج اللغة الإنجليزية وآدابها',
     degreeTypeAr: 'بكالوريوس',
   },
 ];

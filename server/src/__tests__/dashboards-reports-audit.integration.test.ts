@@ -95,7 +95,7 @@ describe('Phase 6 integration: 3-tier dashboards, RTL Excel/Cairo PDF exports, a
     const sysAdminToken = await demoSignIn('admin@mnu.edu.eg');
 
     const engFaculty = await FacultyModel.findOne({ code: 'ENG' }).lean();
-    const csFaculty = await FacultyModel.findOne({ code: 'CSCI' }).lean();
+    const csFaculty = await FacultyModel.findOne({ code: 'ARTS' }).lean();
     const reviewer1 = await UserModel.findOne({
       email: 'reviewer1@mnu.edu.eg',
     }).lean();

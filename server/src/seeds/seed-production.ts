@@ -909,7 +909,7 @@ const EXTRA_PROGRAMS = [
   { facultyCode: 'ENG', code: 'ENG-CIVIL', nameAr: 'برنامج الهندسة المدنية' },
   { facultyCode: 'ENG', code: 'ENG-ELEC', nameAr: 'برنامج الهندسة الكهربائية' },
   { facultyCode: 'ENG', code: 'ENG-MECH', nameAr: 'برنامج الهندسة الميكانيكية' },
-  { facultyCode: 'CSCI', code: 'CSCI-IS', nameAr: 'برنامج نظم المعلومات' },
+  { facultyCode: 'ARTS', code: 'ARTS-HIST', nameAr: 'برنامج التاريخ والحضارة' },
   { facultyCode: 'DENT', code: 'DENT-BDS', nameAr: 'برنامج طب وجراحة الفم والأسنان' },
   { facultyCode: 'PHARM', code: 'PHARM-PHARMD', nameAr: 'برنامج الصيدلة الإكلينيكية' },
   { facultyCode: 'PHARM', code: 'PHARM-BPHARM', nameAr: 'برنامج الصيدلة' },
@@ -923,7 +923,7 @@ const EXTRA_PROGRAMS = [
 ] as const;
 
 const EXTRA_USERS = [
-  { email: 'csci.quality@mnu.edu.eg', fullNameAr: 'د. سامح عبد العزيز النجار', role: USER_ROLES.FACULTY_UNIT_DIRECTOR, jobTitleAr: USER_JOB_TITLES_AR.FACULTY_UNIT_DIRECTOR, facultyCode: 'CSCI' },
+  { email: 'arts.quality@mnu.edu.eg', fullNameAr: 'د. سامح عبد العزيز النجار', role: USER_ROLES.FACULTY_UNIT_DIRECTOR, jobTitleAr: USER_JOB_TITLES_AR.FACULTY_UNIT_DIRECTOR, facultyCode: 'ARTS' },
   { email: 'dent.quality@mnu.edu.eg', fullNameAr: 'د. رنا محمد الشاذلي', role: USER_ROLES.FACULTY_UNIT_DIRECTOR, jobTitleAr: USER_JOB_TITLES_AR.FACULTY_UNIT_DIRECTOR, facultyCode: 'DENT' },
   { email: 'pharm.quality@mnu.edu.eg', fullNameAr: 'د. عمرو حسن البسيوني', role: USER_ROLES.FACULTY_UNIT_DIRECTOR, jobTitleAr: USER_JOB_TITLES_AR.FACULTY_UNIT_DIRECTOR, facultyCode: 'PHARM' },
   { email: 'nurs.quality@mnu.edu.eg', fullNameAr: 'د. فاطمة الزهراء علي حسن', role: USER_ROLES.FACULTY_UNIT_DIRECTOR, jobTitleAr: USER_JOB_TITLES_AR.FACULTY_UNIT_DIRECTOR, facultyCode: 'NURS' },
@@ -974,10 +974,10 @@ interface EventDef {
   slots: SlotDef[];
 }
 
-const ALL_FACULTY_CODES = ['ENG', 'MED', 'CSCI', 'DENT', 'PHARM', 'NURS', 'AHST', 'ECON'];
+const ALL_FACULTY_CODES = ['ENG', 'MED', 'ARTS', 'DENT', 'PHARM', 'NURS', 'AHST', 'ECON'];
 const ALL_PROGRAM_CODES = [
   'ENG-SE', 'ENG-ARCH', 'ENG-CIVIL', 'ENG-ELEC', 'ENG-MECH',
-  'MED-MBBS', 'CSCI-CS', 'CSCI-AI', 'CSCI-IS', 'DENT-BDS',
+  'MED-MBBS', 'ARTS-AR', 'ARTS-EN', 'ARTS-HIST', 'DENT-BDS',
   'PHARM-PHARMD', 'PHARM-BPHARM', 'NURS-BSN', 'AHST-MLT', 'AHST-RAD',
   'ECON-DM', 'ECON-ENT', 'ECON-LACC', 'ECON-EBA',
 ];
@@ -1008,7 +1008,7 @@ const EVENT_DEFS: EventDef[] = [
     createdDaysAgo: 80, publishDelayHours: 10, dueOffsetDays: -45,
     priority: EVENT_PRIORITIES.NORMAL, scope: EVENT_SCOPES.ALL_PROGRAMS,
     closedDaysAgo: 40,
-    slots: programSlots({ 'CSCI-AI': 'APPROVED_SLOW', 'AHST-RAD': 'CANCELLED_EARLY' }, 'APPROVED_FAST'),
+    slots: programSlots({ 'ARTS-EN': 'APPROVED_SLOW', 'AHST-RAD': 'CANCELLED_EARLY' }, 'APPROVED_FAST'),
   },
   {
     key: 'E3',
@@ -1018,7 +1018,7 @@ const EVENT_DEFS: EventDef[] = [
     createdDaysAgo: 70, publishDelayHours: 8, dueOffsetDays: -20,
     priority: EVENT_PRIORITIES.NORMAL, scope: EVENT_SCOPES.UNIVERSITY_ALL_FACULTIES,
     slots: facultySlots(
-      { ENG: 'APPROVED_FAST', MED: 'NEEDS_MOD', CSCI: 'UNDER_REVIEW', DENT: 'APPROVED_SLOW', PHARM: 'REQUIRED', NURS: 'REQUIRED', AHST: 'RESTORED_UNDER_REVIEW', ECON: 'NEEDS_MOD' },
+      { ENG: 'APPROVED_FAST', MED: 'NEEDS_MOD', ARTS: 'UNDER_REVIEW', DENT: 'APPROVED_SLOW', PHARM: 'REQUIRED', NURS: 'REQUIRED', AHST: 'RESTORED_UNDER_REVIEW', ECON: 'NEEDS_MOD' },
       'REQUIRED',
     ),
   },
@@ -1033,7 +1033,7 @@ const EVENT_DEFS: EventDef[] = [
       {
         'ENG-SE': 'APPROVED_FAST', 'ENG-ARCH': 'UNDER_REVIEW', 'ENG-CIVIL': 'NEEDS_MOD',
         'ENG-ELEC': 'APPROVED_SLOW', 'ENG-MECH': 'REQUIRED', 'MED-MBBS': 'UNDER_REVIEW',
-        'CSCI-CS': 'APPROVED_FAST', 'CSCI-AI': 'REVIEWED', 'CSCI-IS': 'READY',
+        'ARTS-AR': 'APPROVED_FAST', 'ARTS-EN': 'REVIEWED', 'ARTS-HIST': 'READY',
         'DENT-BDS': 'APPROVED_FAST', 'PHARM-PHARMD': 'NEEDS_MOD_AGAIN', 'PHARM-BPHARM': 'UNDER_REVIEW',
         'NURS-BSN': 'REQUIRED', 'AHST-MLT': 'APPROVED_FAST', 'AHST-RAD': 'READY',
         'ECON-DM': 'UNDER_REVIEW', 'ECON-ENT': 'READY', 'ECON-LACC': 'APPROVED_FAST', 'ECON-EBA': 'NEEDS_MOD',
@@ -1069,19 +1069,19 @@ const EVENT_DEFS: EventDef[] = [
     createdDaysAgo: 30, publishDelayHours: 9, dueOffsetDays: 3,
     priority: EVENT_PRIORITIES.URGENT, scope: EVENT_SCOPES.UNIVERSITY_ALL_FACULTIES,
     slots: facultySlots(
-      { ENG: 'APPROVED_FAST', MED: 'UNDER_REVIEW', CSCI: 'REVIEWED', DENT: 'READY', PHARM: 'UNDER_REVIEW', NURS: 'APPROVED_SLOW', AHST: 'REQUIRED', ECON: 'UNDER_REVIEW' },
+      { ENG: 'APPROVED_FAST', MED: 'UNDER_REVIEW', ARTS: 'REVIEWED', DENT: 'READY', PHARM: 'UNDER_REVIEW', NURS: 'APPROVED_SLOW', AHST: 'REQUIRED', ECON: 'UNDER_REVIEW' },
       'REQUIRED',
     ),
   },
   {
     key: 'E8',
-    titleAr: 'ملف ضمان الجودة والاعتماد لكلية الحاسبات والمعلومات',
+    titleAr: 'ملف ضمان الجودة والاعتماد لكلية الآداب والعلوم الإنسانية',
     documentCategoryAr: 'ملفات الجودة',
     descriptionAr: 'رفع الملف الشامل لضمان الجودة بالكلية متضمناً الهيكل التنظيمي لوحدة الجودة وأدلة الإجراءات وخطط الأنشطة السنوية.',
     createdDaysAgo: 25, publishDelayHours: 7, dueOffsetDays: 6,
     priority: EVENT_PRIORITIES.IMPORTANT, scope: EVENT_SCOPES.SINGLE_FACULTY,
-    targetFacultyCode: 'CSCI',
-    slots: [{ targetCode: 'CSCI', path: 'REVIEWED' }],
+    targetFacultyCode: 'ARTS',
+    slots: [{ targetCode: 'ARTS', path: 'REVIEWED' }],
   },
   {
     key: 'E9',
@@ -1093,7 +1093,7 @@ const EVENT_DEFS: EventDef[] = [
     slots: programSlots(
       {
         'ENG-ARCH': 'READY', 'ENG-ELEC': 'UNDER_REVIEW', 'MED-MBBS': 'READY',
-        'CSCI-AI': 'NEEDS_MOD', 'DENT-BDS': 'UNDER_REVIEW', 'PHARM-BPHARM': 'READY',
+        'ARTS-EN': 'NEEDS_MOD', 'DENT-BDS': 'UNDER_REVIEW', 'PHARM-BPHARM': 'READY',
         'AHST-MLT': 'APPROVED_FAST', 'ECON-DM': 'READY',
       },
       'REQUIRED',
@@ -1107,7 +1107,7 @@ const EVENT_DEFS: EventDef[] = [
     createdDaysAgo: 12, publishDelayHours: 5, dueOffsetDays: 1,
     priority: EVENT_PRIORITIES.URGENT, scope: EVENT_SCOPES.UNIVERSITY_ALL_FACULTIES,
     slots: facultySlots(
-      { ENG: 'APPROVED_FAST', MED: 'UNDER_REVIEW_FLAGGED', CSCI: 'NEEDS_MOD', DENT: 'UNDER_REVIEW_FLAGGED', PHARM: 'READY', NURS: 'UNDER_REVIEW', AHST: 'REQUIRED', ECON: 'READY' },
+      { ENG: 'APPROVED_FAST', MED: 'UNDER_REVIEW_FLAGGED', ARTS: 'NEEDS_MOD', DENT: 'UNDER_REVIEW_FLAGGED', PHARM: 'READY', NURS: 'UNDER_REVIEW', AHST: 'REQUIRED', ECON: 'READY' },
       'REQUIRED',
     ),
   },
@@ -1140,7 +1140,7 @@ const EVENT_DEFS: EventDef[] = [
     priority: EVENT_PRIORITIES.NORMAL, scope: EVENT_SCOPES.UNIVERSITY_ALL_FACULTIES,
     closedDaysAgo: 8,
     slots: facultySlots(
-      { ENG: 'APPROVED_FAST', MED: 'APPROVED_FAST', CSCI: 'REJECTED', DENT: 'APPROVED_SLOW', PHARM: 'APPROVED_FAST', NURS: 'CANCELLED_AFTER_UPLOAD', AHST: 'APPROVED_FAST' },
+      { ENG: 'APPROVED_FAST', MED: 'APPROVED_FAST', ARTS: 'REJECTED', DENT: 'APPROVED_SLOW', PHARM: 'APPROVED_FAST', NURS: 'CANCELLED_AFTER_UPLOAD', AHST: 'APPROVED_FAST' },
       'APPROVED_FAST',
     ),
   },
@@ -1942,7 +1942,7 @@ export async function seedProductionData(): Promise<void> {
   const directorByFacultyEmail: Record<string, string> = {
     ENG: 'eng.quality@mnu.edu.eg',
     MED: 'med.quality@mnu.edu.eg',
-    CSCI: 'csci.quality@mnu.edu.eg',
+    ARTS: 'arts.quality@mnu.edu.eg',
     DENT: 'dent.quality@mnu.edu.eg',
     PHARM: 'pharm.quality@mnu.edu.eg',
     NURS: 'nurs.quality@mnu.edu.eg',
