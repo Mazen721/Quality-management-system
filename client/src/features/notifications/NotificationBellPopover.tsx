@@ -26,6 +26,11 @@ export function NotificationBellPopover({
     queryKey: ['notifications', 'popover'],
     queryFn: () => fetchNotifications({ page: 1, limit: 8 }),
     staleTime: 15_000,
+    // Plain REST polling (no Socket.io): the backend runs as a Vercel
+    // serverless function, so the bell refetches on an interval and on
+    // window focus instead of holding a socket open.
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
   });
 
   const markReadMutation = useMutation({

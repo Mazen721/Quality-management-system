@@ -1,0 +1,1 @@
+{"$schema":"https://openapi.vercel.sh/vercel.json","buildCommand":"cd .. && npm run build --workspace=@qms/shared","functions":{"api/index.ts":{"includeFiles":"../shared/dist/**","maxDuration":60}},"installCommand":"cd .. && npm ci","rewrites":[{"destination":"/api/index","source":"/(.*)"}]}

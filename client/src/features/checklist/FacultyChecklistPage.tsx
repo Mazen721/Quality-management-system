@@ -468,7 +468,15 @@ export function FacultyChecklistPage({
                 onUploadClick={(target) => {
                   setUploadTarget(target);
                   setBanner(null);
-                  fileInputRef.current?.click();
+                  // Set accept imperatively: state may not have rendered yet,
+                  // and the previous slot could be document vs video.
+                  if (fileInputRef.current) {
+                    fileInputRef.current.accept =
+                      target.fileKind === 'video'
+                        ? 'video/mp4,.mp4'
+                        : '.pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+                    fileInputRef.current.click();
+                  }
                 }}
                 onApprove={(target) => approveMutation.mutate(target)}
                 onRequestModification={async (target, noteAr) => {

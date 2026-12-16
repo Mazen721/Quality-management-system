@@ -9,7 +9,6 @@ import {
   GraduationCap,
   ShieldCheck,
   Users,
-  X,
 } from 'lucide-react';
 import { USER_ROLES } from '@qms/shared';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -31,7 +30,6 @@ import { NotificationsPage } from '@/features/notifications/NotificationsPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { AppShell } from '@/layouts/AppShell';
 import { apiRequest } from '@/lib/api-client';
-import { useRealtimeSocket } from '@/lib/useRealtimeSocket';
 import { formatArabicDateTime } from '@/features/events/event-formatters';
 
 function AuthenticatedShellFrame({
@@ -44,7 +42,6 @@ function AuthenticatedShellFrame({
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
-  const { toasts, dismissToast } = useRealtimeSocket();
 
   if (!user) {
     return null;
@@ -71,49 +68,6 @@ function AuthenticatedShellFrame({
       >
         {children}
       </AppShell>
-
-      {toasts.length > 0 ? (
-        <div
-          aria-live="polite"
-          aria-label="تنبيهات فورية"
-          className="pointer-events-none fixed inset-x-3 bottom-20 z-50 flex flex-col gap-2 lg:inset-x-auto lg:bottom-5 lg:end-5 lg:w-[370px]"
-        >
-          {toasts.map((toast) => (
-            <div
-              key={toast.id}
-              role="status"
-              className="pointer-events-auto flex items-start gap-2.5 rounded-[12px] border border-[#e2e8f0] border-s-4 border-s-gold bg-white p-3.5 shadow-modal"
-            >
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-navy-tint text-navy">
-                <Bell className="h-4 w-4" aria-hidden="true" />
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  dismissToast(toast.id);
-                  navigate(toast.actionPath);
-                }}
-                className="min-w-0 flex-1 text-start"
-              >
-                <p className="text-sm font-bold text-navy-dark">
-                  {toast.titleAr}
-                </p>
-                <p className="mt-0.5 line-clamp-2 text-xs text-[#475569]">
-                  {toast.bodyAr}
-                </p>
-              </button>
-              <button
-                type="button"
-                aria-label="إغلاق التنبيه"
-                onClick={() => dismissToast(toast.id)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-[#64748b] hover:bg-canvas lg:h-8 lg:w-8"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : null}
 
       <ChangePasswordModal
         open={changePasswordOpen}

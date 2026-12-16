@@ -199,6 +199,7 @@ export const SUBMISSION_NOTE_TYPE_VALUES = [
 export const STORAGE_PROVIDERS = {
   LOCAL: 'LOCAL',
   S3: 'S3',
+  CLOUDINARY: 'CLOUDINARY',
 } as const;
 
 export type StorageProvider =

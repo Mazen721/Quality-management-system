@@ -108,11 +108,3 @@ export class LocalDiskStorageProvider implements IStorageProvider {
   }
 }
 
-let cachedStorageProvider: IStorageProvider | null = null;
-
-export function getStorageProvider(): IStorageProvider {
-  if (!cachedStorageProvider) {
-    cachedStorageProvider = new LocalDiskStorageProvider();
-  }
-  return cachedStorageProvider;
-}

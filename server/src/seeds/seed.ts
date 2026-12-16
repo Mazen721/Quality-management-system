@@ -20,7 +20,7 @@ import {
 import { FacultyModel } from '../modules/hierarchy/faculty.model.js';
 import { ProgramModel } from '../modules/hierarchy/program.model.js';
 import { UserModel } from '../modules/users/user.model.js';
-import { LocalDiskStorageProvider } from '../providers/storage/local-disk.provider.js';
+import { getStorageProvider } from '../providers/storage/storage.provider.js';
 
 const DEFAULT_SEED_PASSWORD = 'QmsPass123!';
 const BCRYPT_ROUNDS = 12;
@@ -402,7 +402,7 @@ export async function seedChecklistDemoData(
   }
 
   await ensureAllChecklistSlots();
-  const storage = new LocalDiskStorageProvider();
+  const storage = getStorageProvider();
   let filledSlots = 0;
 
   const fillSlot = async (params: {
@@ -433,7 +433,7 @@ export async function seedChecklistDemoData(
       byteSize: put.byteSize,
       sha256Checksum: put.sha256Checksum,
       storageProvider: storage.providerName,
-      storageKey,
+      storageKey: put.storageKey ?? storageKey,
       uploadNoteAr: null,
       uploadedById: params.uploadedById,
       createdAt: params.uploadedAt,

@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import {
+  checklistDirectUploadCompleteSchema,
+  checklistDirectUploadIntentSchema,
   checklistFacultyIdParamSchema,
   checklistSlotIdParamSchema,
   requestModificationSchema,
@@ -29,6 +31,24 @@ checklistRouter.post(
 );
 
 checklistRouter.post(
+  '/slots/:slotId/direct-upload-intent',
+  validateRequest({
+    params: checklistSlotIdParamSchema,
+    body: checklistDirectUploadIntentSchema,
+  }),
+  ChecklistController.directUploadIntent,
+);
+
+checklistRouter.post(
+  '/slots/:slotId/direct-upload-complete',
+  validateRequest({
+    params: checklistSlotIdParamSchema,
+    body: checklistDirectUploadCompleteSchema,
+  }),
+  ChecklistController.directUploadComplete,
+);
+
+checklistRouter.post(
   '/slots/:slotId/approve',
   validateRequest({ params: checklistSlotIdParamSchema }),
   ChecklistController.approve,
@@ -47,6 +67,12 @@ checklistRouter.get(
   '/slots/:slotId/versions',
   validateRequest({ params: checklistSlotIdParamSchema }),
   ChecklistController.versions,
+);
+
+checklistRouter.get(
+  '/slots/:slotId/file-url',
+  validateRequest({ params: checklistSlotIdParamSchema }),
+  ChecklistController.fileUrl,
 );
 
 checklistRouter.get(

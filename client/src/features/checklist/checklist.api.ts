@@ -1,10 +1,17 @@
-import type {
-  ChecklistFacultyPageDto,
-  ChecklistHomeDto,
-  ChecklistSlotDto,
-  ChecklistVersionDto,
+import {
+  API_ERROR_CODES,
+  type ChecklistDirectUploadIntentDto,
+  type ChecklistFacultyPageDto,
+  type ChecklistFileUrlDto,
+  type ChecklistHomeDto,
+  type ChecklistSlotDto,
+  type ChecklistVersionDto,
 } from '@qms/shared';
-import { apiFetchBlob, apiRequest } from '@/lib/api-client';
+import {
+  ApiClientError,
+  apiFetchBlob,
+  apiRequest,
+} from '@/lib/api-client';
 
 export async function fetchChecklistHome(): Promise<ChecklistHomeDto> {
   const res = await apiRequest<ChecklistHomeDto>('/checklist/faculties');
@@ -20,7 +27,7 @@ export async function fetchChecklistFacultyPage(
   return res.data;
 }
 
-export async function uploadChecklistFile(
+async function uploadChecklistFileMultipart(
   slotId: string,
   file: File,
 ): Promise<ChecklistSlotDto> {
@@ -31,6 +38,79 @@ export async function uploadChecklistFile(
     { method: 'POST', body: form },
   );
   return res.data;
+}
+
+/**
+ * Upload path:
+ * 1. Ask the API for a signed direct-upload intent (Cloudinary deployments).
+ * 2. Send the bytes browser → Cloudinary, bypassing the Vercel function's
+ *    ~4.5 MB request-body limit (videos and large documents included).
+ * 3. Ask the API to verify + register the stored asset.
+ * On the local storage driver the intent endpoint returns 501 and we fall
+ * back to the classic multipart upload through the API (dev only).
+ */
+export async function uploadChecklistFile(
+  slotId: string,
+  file: File,
+): Promise<ChecklistSlotDto> {
+  let intent: ChecklistDirectUploadIntentDto;
+  try {
+    const res = await apiRequest<ChecklistDirectUploadIntentDto>(
+      `/checklist/slots/${slotId}/direct-upload-intent`,
+      {
+        method: 'POST',
+        body: { originalFilename: file.name, byteSize: file.size },
+      },
+    );
+    intent = res.data;
+  } catch (err) {
+    if (err instanceof ApiClientError && err.status === 501) {
+      return uploadChecklistFileMultipart(slotId, file);
+    }
+    throw err;
+  }
+
+  const form = new FormData();
+  for (const [name, value] of Object.entries(intent.fields)) {
+    form.append(name, value);
+  }
+  form.append('file', file);
+
+  let cloudinaryResponse: Response;
+  try {
+    cloudinaryResponse = await fetch(intent.uploadUrl, {
+      method: 'POST',
+      body: form,
+    });
+  } catch {
+    throw new ApiClientError({
+      status: 0,
+      code: API_ERROR_CODES.INTERNAL_ERROR,
+      messageAr:
+        'تعذر الاتصال بـ Cloudinary لرفع الملف؛ تأكد من الإنترنت وحاول مرة أخرى.',
+    });
+  }
+  if (!cloudinaryResponse.ok) {
+    throw new ApiClientError({
+      status: cloudinaryResponse.status,
+      code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
+      messageAr:
+        'Cloudinary رفض رفع الملف؛ تأكد أن الصيغة والحجم ضمن المسموح ثم حاول مرة أخرى.',
+    });
+  }
+
+  const completed = await apiRequest<ChecklistSlotDto>(
+    `/checklist/slots/${slotId}/direct-upload-complete`,
+    {
+      method: 'POST',
+      body: {
+        storageKey: intent.storageKey,
+        originalFilename: file.name,
+        byteSize: file.size,
+      },
+    },
+  );
+  return completed.data;
 }
 
 export async function approveChecklistSlot(
@@ -64,6 +144,20 @@ export async function fetchChecklistVersions(
 }
 
 export async function openChecklistFile(slotId: string): Promise<void> {
+  // Cloudinary files open via a short-lived signed URL (no bytes through
+  // the API function, videos stream from Cloudinary). Local files fall
+  // back to the authenticated blob download.
+  try {
+    const res = await apiRequest<ChecklistFileUrlDto>(
+      `/checklist/slots/${slotId}/file-url`,
+    );
+    if (res.data.url) {
+      window.open(res.data.url, '_blank', 'noopener');
+      return;
+    }
+  } catch {
+    // Fall through to the blob path, which surfaces its own Arabic error.
+  }
   const blob = await apiFetchBlob(`/checklist/slots/${slotId}/file`);
   const url = URL.createObjectURL(blob);
   window.open(url, '_blank', 'noopener');

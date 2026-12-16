@@ -12,7 +12,7 @@ import {
 } from '@qms/shared';
 import type { AuthenticatedActor } from '../../middlewares/auth.middleware.js';
 import { validateUploadedFileBuffer } from '../../providers/storage/file-validator.js';
-import { getStorageProvider } from '../../providers/storage/local-disk.provider.js';
+import { getStorageProvider } from '../../providers/storage/storage.provider.js';
 import { AppError } from '../../utils/app-error.js';
 import { AuditService, toAuditActor } from '../audit/audit.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
@@ -99,7 +99,7 @@ export class SubmissionsUploadService {
         byteSize: putResult.byteSize,
         sha256Checksum: putResult.sha256Checksum,
         storageProvider: storageProvider.providerName,
-        storageKey,
+        storageKey: putResult.storageKey ?? storageKey,
         uploadNoteAr: metadata.uploadNoteAr ?? null,
         uploadedById: actor.objectId,
       });

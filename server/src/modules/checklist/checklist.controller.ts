@@ -1,6 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
 import {
   checklistUploadFieldsSchema,
+  type ChecklistDirectUploadCompleteInput,
+  type ChecklistDirectUploadIntentInput,
   type RequestModificationInput,
 } from '@qms/shared';
 import { getAuthenticatedActor } from '../../middlewares/rbac.middleware.js';
@@ -75,6 +77,49 @@ export class ChecklistController {
     }
   }
 
+  static async directUploadIntent(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      sendSuccess(
+        res,
+        await ChecklistService.createDirectUploadIntent({
+          actor,
+          slotId: String(req.params.slotId),
+          input: req.body as ChecklistDirectUploadIntentInput,
+        }),
+        201,
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async directUploadComplete(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      sendSuccess(
+        res,
+        await ChecklistService.completeDirectUpload({
+          actor,
+          slotId: String(req.params.slotId),
+          input: req.body as ChecklistDirectUploadCompleteInput,
+          req,
+        }),
+        201,
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async approve(
     req: Request,
     res: Response,
@@ -127,6 +172,25 @@ export class ChecklistController {
       sendSuccess(
         res,
         await ChecklistService.listVersions(actor, String(req.params.slotId)),
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async fileUrl(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      sendSuccess(
+        res,
+        await ChecklistService.getFileUrl({
+          actor,
+          slotId: String(req.params.slotId),
+        }),
       );
     } catch (err) {
       next(err);

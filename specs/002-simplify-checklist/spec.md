@@ -1,6 +1,6 @@
 # 002 — تبسيط منصة الجودة: قائمة بنود ثابتة لكل كلية
 
-Date: 2026-12-16 · Branch: `002-simplify-checklist` · Status: implementing (Mazen go-ahead 2026-12-16)
+Date: 2026-12-16 · Branch: `002-simplify-checklist` · Status: implemented locally; Vercel-readiness added 2026-12-16 (deploy not authorised yet)
 
 ## Problem
 
@@ -57,6 +57,22 @@ approved as the visual reference
 9. File types: documents PDF/DOCX/XLSX (existing validation/storage);
    evacuation video MP4 with a larger limit (100 MB). Specific Arabic errors.
 10. Checklist slots sync idempotently.
+11. Deployment target changed 2026-12-16 (Railway trial ended): frontend AND
+    backend on Vercel, like CampusCare. Backend = serverless function
+    (`server/api/index.ts` + `server/vercel.json`, lazy cached Mongoose,
+    no listen(), no Socket.io — notifications are REST + 30s polling).
+    MongoDB on Atlas (new `mnu_quality` DB). Files on Mazen's existing
+    Cloudinary account via the storage-adapter abstraction
+    (`STORAGE_DRIVER=cloudinary`, local driver kept for dev/tests).
+    Because Vercel functions cap request bodies at ~4.5 MB, checklist
+    uploads go browser → Cloudinary directly with a server-signed intent
+    (documents and MP4 alike), then the API verifies the stored asset
+    (Admin API + streamed magic-byte/size validation + SHA-256) before
+    registering the version. Assets are `authenticated` delivery type;
+    viewing uses short-lived signed URLs. Cloudinary account setting
+    "Allow delivery of PDF and ZIP files" must be enabled for PDF viewing.
+    Full steps/env names: `DEPLOY.md`. Deployment itself still needs
+    Mazen's explicit push/deploy order; secrets are pasted by him in Vercel.
 
 ## Scope
 
@@ -80,6 +96,11 @@ approved as the visual reference
   matrix, approve/modification/re-upload flow, university-plan exclusion,
   file-type errors) + client (navigation simplification, faculty page
   rendering/statuses/percentage). Live local run + screenshots.
+- Vercel readiness: Cloudinary storage driver + signed direct upload
+  (intent/complete/file-url endpoints + client path with local multipart
+  fallback), REST notification polling (Socket.io removed from client),
+  serverless entry + cached Mongoose + env guards, `DEPLOY.md`, and tests
+  for the driver, direct-upload flow, client path, and serverless entry.
 
 ## Out of scope
 

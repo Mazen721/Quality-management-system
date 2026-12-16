@@ -19,16 +19,50 @@ export function getDatabaseHealthState(): DatabaseHealthState {
   return READY_STATE_MAP[mongoose.connection.readyState] ?? 'disconnected';
 }
 
+/**
+ * Cached connection promise for serverless (Vercel) warm invocations: one
+ * small pool per function instance instead of a new pool per request.
+ * Atlas free tiers cap total connections, and many instances may exist.
+ */
+interface MongooseCache {
+  promise: Promise<typeof mongoose> | null;
+  uri: string | null;
+}
+
+const globalForMongoose = globalThis as typeof globalThis & {
+  __qmsMongoose?: MongooseCache;
+};
+
+const cache: MongooseCache = globalForMongoose.__qmsMongoose ?? {
+  promise: null,
+  uri: null,
+};
+globalForMongoose.__qmsMongoose = cache;
+
 export async function connectDatabase(mongoUri: string): Promise<void> {
   if (mongoose.connection.readyState === 1) {
     return;
   }
-  await mongoose.connect(mongoUri, {
-    serverSelectionTimeoutMS: 5000,
-  });
+  if (!cache.promise || cache.uri !== mongoUri) {
+    cache.uri = mongoUri;
+    cache.promise = mongoose
+      .connect(mongoUri, {
+        maxPoolSize: process.env.VERCEL ? 5 : 10,
+        serverSelectionTimeoutMS: process.env.VERCEL ? 10_000 : 5_000,
+      })
+      .catch((error: unknown) => {
+        // Never cache a rejected promise: the next invocation must retry.
+        cache.promise = null;
+        cache.uri = null;
+        throw error;
+      });
+  }
+  await cache.promise;
 }
 
 export async function disconnectDatabase(): Promise<void> {
+  cache.promise = null;
+  cache.uri = null;
   if (mongoose.connection.readyState === 0) {
     return;
   }

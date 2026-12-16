@@ -207,6 +207,65 @@ export const checklistUploadFieldsSchema = z.object({
   noteAr: optionalNoteTextSchema,
 });
 
+const checklistOriginalFilenameSchema = z
+  .string({ required_error: 'لازم اسم الملف يكون موجود.' })
+  .trim()
+  .min(1, 'لازم اسم الملف يكون موجود.')
+  .max(255, 'اسم الملف طويل جداً (الحد الأقصى 255 حرف).');
+
+const checklistByteSizeSchema = z
+  .number({ required_error: 'لازم حجم الملف يكون معروف قبل الرفع.' })
+  .int('حجم الملف غير صالح.')
+  .positive('الملف المرفق فارغ ولا يحتوي على بيانات.')
+  .max(
+    CHECKLIST_VIDEO_MAX_MB * 1024 * 1024,
+    `حجم الملف يتجاوز الحد الأقصى المسموح (${CHECKLIST_VIDEO_MAX_MB} ميجابايت للفيديو، و${CHECKLIST_DOCUMENT_MAX_MB} ميجابايت للمستندات).`,
+  );
+
+/**
+ * Direct-to-Cloudinary upload (Vercel path): the API only signs an intent and
+ * later verifies/registers the asset; file bytes never pass through the
+ * Vercel function, so the ~4.5 MB request-body cap does not apply.
+ */
+export const checklistDirectUploadIntentSchema = z.object({
+  originalFilename: checklistOriginalFilenameSchema,
+  byteSize: checklistByteSizeSchema,
+  noteAr: optionalNoteTextSchema,
+});
+
+export type ChecklistDirectUploadIntentInput = z.infer<
+  typeof checklistDirectUploadIntentSchema
+>;
+
+export const checklistDirectUploadCompleteSchema = z.object({
+  storageKey: z
+    .string({ required_error: 'بيانات إتمام الرفع المباشر ناقصة.' })
+    .trim()
+    .min(1, 'بيانات إتمام الرفع المباشر ناقصة.')
+    .max(1024, 'بيانات إتمام الرفع المباشر غير صالحة.'),
+  originalFilename: checklistOriginalFilenameSchema,
+  byteSize: checklistByteSizeSchema,
+  noteAr: optionalNoteTextSchema,
+});
+
+export type ChecklistDirectUploadCompleteInput = z.infer<
+  typeof checklistDirectUploadCompleteSchema
+>;
+
+export interface ChecklistDirectUploadIntentDto {
+  uploadUrl: string;
+  storageKey: string;
+  /** Signed Cloudinary form fields; the browser adds only `file`. */
+  fields: Record<string, string>;
+  expiresAt: string;
+}
+
+export interface ChecklistFileUrlDto {
+  /** Short-lived signed Cloudinary URL, or null for local storage. */
+  url: string | null;
+  expiresAt: string | null;
+}
+
 export interface ChecklistCountsDto {
   total: number;
   approved: number;

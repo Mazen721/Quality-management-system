@@ -58,7 +58,11 @@ const checklistFileVersionSchema = new Schema(
     storageProvider: {
       type: String,
       required: true,
-      enum: [STORAGE_PROVIDERS.LOCAL, STORAGE_PROVIDERS.S3],
+      enum: [
+        STORAGE_PROVIDERS.LOCAL,
+        STORAGE_PROVIDERS.S3,
+        STORAGE_PROVIDERS.CLOUDINARY,
+      ],
       default: STORAGE_PROVIDERS.LOCAL,
     },
     storageKey: { type: String, required: true, select: false },
@@ -85,6 +89,9 @@ checklistFileVersionSchema.index(
   { slotId: 1, versionNumber: -1 },
   { unique: true },
 );
+// One stored object = one version; also blocks replaying a direct-upload
+// completion for the same Cloudinary asset.
+checklistFileVersionSchema.index({ storageKey: 1 }, { unique: true });
 
 function rejectMutation(): never {
   throw new ImmutableChecklistVersionError();

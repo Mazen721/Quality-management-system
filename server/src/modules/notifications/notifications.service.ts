@@ -293,7 +293,14 @@ async function dispatchNotifications(
     actionPath: doc.actionPath,
   }));
 
-  trackEmailTask(deliverNotificationEmails(emailEntries));
+  if (process.env.VERCEL) {
+    // Serverless instances may freeze right after the response, so a
+    // fire-and-forget email task can be lost. Await delivery (SMTP
+    // timeouts are short and failures are recorded, never thrown).
+    await deliverNotificationEmails(emailEntries);
+  } else {
+    trackEmailTask(deliverNotificationEmails(emailEntries));
+  }
 }
 
 export class NotificationsService {

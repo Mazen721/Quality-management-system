@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { Types } from 'mongoose';
 import {
@@ -13,7 +13,11 @@ import {
   POLYMORPHIC_ENTITY_TYPES,
   USER_ROLES,
   type ChecklistCountsDto,
+  type ChecklistDirectUploadCompleteInput,
+  type ChecklistDirectUploadIntentDto,
+  type ChecklistDirectUploadIntentInput,
   type ChecklistFacultyPageDto,
+  type ChecklistFileUrlDto,
   type ChecklistFileFormat,
   type ChecklistHomeDto,
   type ChecklistItemKey,
@@ -21,7 +25,10 @@ import {
   type ChecklistVersionDto,
 } from '@qms/shared';
 import type { AuthenticatedActor } from '../../middlewares/auth.middleware.js';
-import { getStorageProvider } from '../../providers/storage/local-disk.provider.js';
+import {
+  getStorageProvider,
+  getStorageProviderByName,
+} from '../../providers/storage/storage.provider.js';
 import { validateUploadedFileBuffer } from '../../providers/storage/file-validator.js';
 import { AppError } from '../../utils/app-error.js';
 import { AuditService, toAuditActor } from '../audit/audit.service.js';
@@ -406,13 +413,16 @@ async function validateChecklistFile(params: {
   slot: ChecklistSlotRaw;
   buffer: Buffer;
   originalFilename: string;
+  /** Full asset size when `buffer` is only a prefix (streamed video). */
+  actualByteSize?: number;
 }): Promise<{
   fileFormat: ChecklistFileFormat;
   extension: string;
   mimeType: string;
 }> {
   const { slot, buffer, originalFilename } = params;
-  if (buffer.byteLength === 0) {
+  const actualByteSize = params.actualByteSize ?? buffer.byteLength;
+  if (actualByteSize === 0 || buffer.byteLength === 0) {
     throw new AppError({
       statusCode: 400,
       code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
@@ -422,7 +432,7 @@ async function validateChecklistFile(params: {
 
   if (slot.fileKind === 'video') {
     const maxBytes = CHECKLIST_VIDEO_MAX_MB * 1024 * 1024;
-    if (buffer.byteLength > maxBytes) {
+    if (actualByteSize > maxBytes) {
       throw new AppError({
         statusCode: 400,
         code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
@@ -463,6 +473,201 @@ async function validateChecklistFile(params: {
     extension: validated.extension,
     mimeType: validated.mimeType,
   };
+}
+
+
+function assertCanUploadToSlot(
+  actor: AuthenticatedActor,
+  slot: ChecklistSlotDocument,
+): boolean {
+  const isUniversityPlan = !slot.countedInPercentage;
+  if (isUniversityPlan) {
+    if (actor.role !== USER_ROLES.CENTER_ADMIN) {
+      throw forbidden(
+        'الخطة الاستراتيجية للجامعة يرفعها المركز مرة واحدة وتظهر لكل الكليات؛ الكلية لا ترفعها.',
+      );
+    }
+  } else {
+    if (actor.role === USER_ROLES.CENTER_ADMIN) {
+      throw forbidden(
+        'بنود ملف الكلية يرفعها مدير وحدة الجودة بالكلية؛ دور المركز هنا المراجعة والاعتماد.',
+      );
+    }
+    if (actor.role !== USER_ROLES.FACULTY_UNIT_DIRECTOR) {
+      throw forbidden('رفع ملفات بنود الكلية متاح لمدير وحدة الجودة بالكلية فقط.');
+    }
+    if (!slot.facultyId || !actor.facultyObjectId?.equals(slot.facultyId)) {
+      throw forbidden('تقدر ترفع في ملف كليتك بس، مش في ملفات الكليات التانية.');
+    }
+  }
+  return isUniversityPlan;
+}
+
+const DOCUMENT_FORMAT_BY_EXTENSION: Record<
+  string,
+  { fileFormat: ChecklistFileFormat; mimeType: string }
+> = {
+  pdf: { fileFormat: CHECKLIST_FILE_FORMATS.PDF, mimeType: 'application/pdf' },
+  docx: {
+    fileFormat: CHECKLIST_FILE_FORMATS.DOCX,
+    mimeType:
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  },
+  xlsx: {
+    fileFormat: CHECKLIST_FILE_FORMATS.XLSX,
+    mimeType:
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  },
+};
+
+/**
+ * Declared-file check for a direct-upload intent. This only gates issuing a
+ * signature; the real bytes are validated again on completion.
+ */
+function validateDeclaredChecklistFile(params: {
+  slot: ChecklistSlotRaw;
+  originalFilename: string;
+  byteSize: number;
+}): { extension: string; fileFormat: ChecklistFileFormat; mimeType: string } {
+  const { slot, originalFilename, byteSize } = params;
+  const extension =
+    /\.([a-z0-9]+)$/i.exec(originalFilename.trim())?.[1]?.toLowerCase() ??
+    '';
+
+  if (slot.fileKind === 'video') {
+    if (extension !== 'mp4') {
+      throw new AppError({
+        statusCode: 400,
+        code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
+        messageAr:
+          'بند فيديو تجربة الإخلاء يقبل ملفات MP4 فقط؛ الملف المختار ليس MP4.',
+      });
+    }
+    if (byteSize > CHECKLIST_VIDEO_MAX_MB * 1024 * 1024) {
+      throw new AppError({
+        statusCode: 400,
+        code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
+        messageAr: `حجم الفيديو يتجاوز الحد الأقصى المسموح (${CHECKLIST_VIDEO_MAX_MB} ميجابايت).`,
+      });
+    }
+    return {
+      extension,
+      fileFormat: CHECKLIST_FILE_FORMATS.MP4,
+      mimeType: 'video/mp4',
+    };
+  }
+
+  const format = DOCUMENT_FORMAT_BY_EXTENSION[extension];
+  if (!format) {
+    throw new AppError({
+      statusCode: 400,
+      code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
+      messageAr:
+        'بنود المستندات تقبل ملفات PDF أو DOCX أو XLSX فقط؛ صيغة الملف المختار غير مسموحة.',
+    });
+  }
+  if (byteSize > CHECKLIST_DOCUMENT_MAX_MB * 1024 * 1024) {
+    throw new AppError({
+      statusCode: 400,
+      code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
+      messageAr: `حجم الملف يتجاوز الحد الأقصى المسموح (${CHECKLIST_DOCUMENT_MAX_MB} ميجابايت).`,
+    });
+  }
+  return { extension, ...format };
+}
+
+/** Shared tail of multipart + direct uploads: version row, status, audit, notify. */
+async function finalizeChecklistUpload(params: {
+  actor: AuthenticatedActor;
+  slot: ChecklistSlotDocument;
+  isUniversityPlan: boolean;
+  originalFilename: string;
+  noteAr?: string | null;
+  req: Request;
+  validated: {
+    fileFormat: ChecklistFileFormat;
+    mimeType: string;
+  };
+  byteSize: number;
+  sha256Checksum: string;
+  storageProviderName: 'LOCAL' | 'S3' | 'CLOUDINARY';
+  storageKey: string;
+  /** Cleanup if the version row cannot be created. */
+  deleteStoredObject: () => Promise<void>;
+}): Promise<ChecklistSlotDto> {
+  const { actor, slot, req, isUniversityPlan } = params;
+  const latest = await ChecklistFileVersionModel.findOne({ slotId: slot._id })
+    .sort({ versionNumber: -1 })
+    .select('versionNumber')
+    .lean<{ versionNumber: number }>();
+  const versionNumber = (latest?.versionNumber ?? 0) + 1;
+
+  let version;
+  try {
+    version = await ChecklistFileVersionModel.create({
+      slotId: slot._id,
+      facultyId: slot.facultyId,
+      versionNumber,
+      originalFilename: normalizeUploadedFilename(params.originalFilename),
+      fileFormat: params.validated.fileFormat,
+      mimeType: params.validated.mimeType,
+      byteSize: params.byteSize,
+      sha256Checksum: params.sha256Checksum,
+      storageProvider: params.storageProviderName,
+      storageKey: params.storageKey,
+      uploadNoteAr: params.noteAr ?? null,
+      uploadedById: actor.objectId,
+    });
+  } catch (err) {
+    await params.deleteStoredObject().catch(() => undefined);
+    throw err;
+  }
+
+  const beforeStatus = slot.status;
+  slot.currentVersionId = version._id;
+  slot.lastUploadedAt = new Date();
+  if (!isUniversityPlan) {
+    // Any (re-)upload — including replacing an approved file — goes back
+    // to waiting for the centre's review.
+    slot.status = CHECKLIST_STATUSES.WAITING_REVIEW;
+  }
+  await slot.save();
+
+  const faculty = slot.facultyId
+    ? await FacultyModel.findById(slot.facultyId)
+        .select('nameAr')
+        .lean<{ nameAr: string }>()
+    : null;
+  const titleAr = slotDisplayTitle(slot.toObject());
+
+  await AuditService.record({
+    actor: toAuditActor(actor),
+    action: isUniversityPlan
+      ? 'CHECKLIST_UNIVERSITY_PLAN_UPLOADED'
+      : 'CHECKLIST_FILE_UPLOADED',
+    summaryAr: isUniversityPlan
+      ? `رفع المركز الخطة الاستراتيجية للجامعة (إصدار ${versionNumber}).`
+      : `رفعت ${faculty?.nameAr ?? 'الكلية'} ملف «${titleAr}» (إصدار ${versionNumber}).`,
+    entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
+    entityId: slot._id,
+    facultyId: slot.facultyId,
+    beforeState: { status: beforeStatus },
+    afterState: { status: slot.status, versionNumber },
+    req,
+  });
+
+  if (!isUniversityPlan && slot.facultyId) {
+    await NotificationsService.notifyChecklistUploaded({
+      slotId: slot._id,
+      facultyId: slot.facultyId,
+      facultyNameAr: faculty?.nameAr ?? 'الكلية',
+      itemTitleAr: titleAr,
+      versionNumber,
+    }).catch(() => undefined);
+  }
+
+  const [dto] = await mapSlotsToDto([slot.toObject()]);
+  return dto;
 }
 
 export class ChecklistService {
@@ -545,27 +750,7 @@ export class ChecklistService {
   }): Promise<ChecklistSlotDto> {
     const { actor, file, req } = params;
     const slot = await loadSlotOr404(params.slotId);
-    const isUniversityPlan = !slot.countedInPercentage;
-
-    if (isUniversityPlan) {
-      if (actor.role !== USER_ROLES.CENTER_ADMIN) {
-        throw forbidden(
-          'الخطة الاستراتيجية للجامعة يرفعها المركز مرة واحدة وتظهر لكل الكليات؛ الكلية لا ترفعها.',
-        );
-      }
-    } else {
-      if (actor.role === USER_ROLES.CENTER_ADMIN) {
-        throw forbidden(
-          'بنود ملف الكلية يرفعها مدير وحدة الجودة بالكلية؛ دور المركز هنا المراجعة والاعتماد.',
-        );
-      }
-      if (actor.role !== USER_ROLES.FACULTY_UNIT_DIRECTOR) {
-        throw forbidden('رفع ملفات بنود الكلية متاح لمدير وحدة الجودة بالكلية فقط.');
-      }
-      if (!slot.facultyId || !actor.facultyObjectId?.equals(slot.facultyId)) {
-        throw forbidden('تقدر ترفع في ملف كليتك بس، مش في ملفات الكليات التانية.');
-      }
-    }
+    const isUniversityPlan = assertCanUploadToSlot(actor, slot);
 
     const validated = await validateChecklistFile({
       slot: slot.toObject(),
@@ -580,75 +765,209 @@ export class ChecklistService {
     const versionNumber = (latest?.versionNumber ?? 0) + 1;
 
     const storage = getStorageProvider();
-    const storageKey = `checklist/${slot._id.toHexString()}/v${versionNumber}-${randomUUID()}.${validated.extension}`;
-    const put = await storage.putBuffer(storageKey, file.buffer);
+    const logicalKey = `checklist/${slot._id.toHexString()}/v${versionNumber}-${randomUUID()}.${validated.extension}`;
+    const put = await storage.putBuffer(logicalKey, file.buffer);
+    const storageKey = put.storageKey ?? logicalKey;
 
-    let version;
-    try {
-      version = await ChecklistFileVersionModel.create({
-        slotId: slot._id,
-        facultyId: slot.facultyId,
-        versionNumber,
-        originalFilename: normalizeUploadedFilename(file.originalname),
-        fileFormat: validated.fileFormat,
-        mimeType: validated.mimeType,
-        byteSize: put.byteSize,
-        sha256Checksum: put.sha256Checksum,
-        storageProvider: storage.providerName,
-        storageKey,
-        uploadNoteAr: params.noteAr ?? null,
-        uploadedById: actor.objectId,
-      });
-    } catch (err) {
-      await storage.deleteObject(storageKey).catch(() => undefined);
-      throw err;
-    }
-
-    const beforeStatus = slot.status;
-    slot.currentVersionId = version._id;
-    slot.lastUploadedAt = new Date();
-    if (!isUniversityPlan) {
-      // Any (re-)upload — including replacing an approved file — goes back
-      // to waiting for the centre's review.
-      slot.status = CHECKLIST_STATUSES.WAITING_REVIEW;
-    }
-    await slot.save();
-
-    const faculty = slot.facultyId
-      ? await FacultyModel.findById(slot.facultyId)
-          .select('nameAr')
-          .lean<{ nameAr: string }>()
-      : null;
-    const titleAr = slotDisplayTitle(slot.toObject());
-
-    await AuditService.record({
-      actor: toAuditActor(actor),
-      action: isUniversityPlan
-        ? 'CHECKLIST_UNIVERSITY_PLAN_UPLOADED'
-        : 'CHECKLIST_FILE_UPLOADED',
-      summaryAr: isUniversityPlan
-        ? `رفع المركز الخطة الاستراتيجية للجامعة (إصدار ${versionNumber}).`
-        : `رفعت ${faculty?.nameAr ?? 'الكلية'} ملف «${titleAr}» (إصدار ${versionNumber}).`,
-      entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
-      entityId: slot._id,
-      facultyId: slot.facultyId,
-      beforeState: { status: beforeStatus },
-      afterState: { status: slot.status, versionNumber },
+    return finalizeChecklistUpload({
+      actor,
+      slot,
+      isUniversityPlan,
+      originalFilename: file.originalname,
+      noteAr: params.noteAr ?? null,
       req,
+      validated,
+      byteSize: put.byteSize,
+      sha256Checksum: put.sha256Checksum,
+      storageProviderName: storage.providerName,
+      storageKey,
+      deleteStoredObject: () => storage.deleteObject(storageKey),
+    });
+  }
+
+  /**
+   * Step 1 of the Vercel-safe upload: authorize + sign a one-slot,
+   * one-destination Cloudinary upload. The browser then sends the bytes
+   * straight to Cloudinary, bypassing the function's ~4.5 MB body cap.
+   * Returns 501 on the local driver so the client falls back to multipart.
+   */
+  static async createDirectUploadIntent(params: {
+    actor: AuthenticatedActor;
+    slotId: string;
+    input: ChecklistDirectUploadIntentInput;
+  }): Promise<ChecklistDirectUploadIntentDto> {
+    const slot = await loadSlotOr404(params.slotId);
+    assertCanUploadToSlot(params.actor, slot);
+    const declared = validateDeclaredChecklistFile({
+      slot: slot.toObject(),
+      originalFilename: params.input.originalFilename,
+      byteSize: params.input.byteSize,
     });
 
-    if (!isUniversityPlan && slot.facultyId) {
-      await NotificationsService.notifyChecklistUploaded({
-        slotId: slot._id,
-        facultyId: slot.facultyId,
-        facultyNameAr: faculty?.nameAr ?? 'الكلية',
-        itemTitleAr: titleAr,
-        versionNumber,
-      }).catch(() => undefined);
+    const storage = getStorageProvider();
+    if (!storage.createSignedDirectUpload) {
+      throw new AppError({
+        statusCode: 501,
+        code: API_ERROR_CODES.INTERNAL_ERROR,
+        messageAr:
+          'الرفع المباشر غير مفعّل على وحدة التخزين الحالية؛ هيتم الرفع بالطريقة العادية.',
+      });
+    }
+    const logicalKey = `checklist/${slot._id.toHexString()}/direct-${randomUUID()}.${declared.extension}`;
+    const signed = await storage.createSignedDirectUpload(logicalKey);
+    return {
+      uploadUrl: signed.uploadUrl,
+      storageKey: signed.storageKey,
+      fields: signed.fields,
+      expiresAt: signed.expiresAt.toISOString(),
+    };
+  }
+
+  /**
+   * Step 2: the asset is already on Cloudinary. Re-authorize, verify it via
+   * the Admin API, stream it back once to validate the real bytes (magic
+   * bytes + size) and compute SHA-256, then register the version. A failed
+   * validation deletes the orphan asset instead of registering it.
+   */
+  static async completeDirectUpload(params: {
+    actor: AuthenticatedActor;
+    slotId: string;
+    input: ChecklistDirectUploadCompleteInput;
+    req: Request;
+  }): Promise<ChecklistSlotDto> {
+    const { actor, input, req } = params;
+    const slot = await loadSlotOr404(params.slotId);
+    const isUniversityPlan = assertCanUploadToSlot(actor, slot);
+    const declared = validateDeclaredChecklistFile({
+      slot: slot.toObject(),
+      originalFilename: input.originalFilename,
+      byteSize: input.byteSize,
+    });
+
+    const storage = getStorageProvider();
+    if (!storage.verifyDirectUpload) {
+      throw new AppError({
+        statusCode: 501,
+        code: API_ERROR_CODES.INTERNAL_ERROR,
+        messageAr: 'الرفع المباشر غير مفعّل على وحدة التخزين الحالية.',
+      });
     }
 
-    const [dto] = await mapSlotsToDto([slot.toObject()]);
-    return dto;
+    const expectedSegment = `/checklist/${slot._id.toHexString()}/direct-`;
+    if (
+      !input.storageKey.includes(expectedSegment) ||
+      !input.storageKey.toLowerCase().endsWith(`.${declared.extension}`)
+    ) {
+      throw new AppError({
+        statusCode: 400,
+        code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
+        messageAr: 'بيانات إتمام الرفع لا تخص هذا البند؛ أعد الرفع من صفحة الكلية.',
+      });
+    }
+
+    const alreadyRegistered = await ChecklistFileVersionModel.exists({
+      storageKey: input.storageKey,
+    });
+    if (alreadyRegistered) {
+      throw new AppError({
+        statusCode: 409,
+        code: API_ERROR_CODES.STATE_CONFLICT,
+        messageAr: 'الملف ده اتسجل قبل كده على البند؛ حدّث الصفحة عشان تشوفه.',
+      });
+    }
+
+    const asset = await storage.verifyDirectUpload(input.storageKey);
+    const deleteAsset = () =>
+      storage.deleteObject(asset.storageKey).catch(() => undefined);
+
+    if (
+      asset.byteSize !== input.byteSize ||
+      asset.format !== declared.extension ||
+      asset.resourceType !== (slot.fileKind === 'video' ? 'video' : 'raw')
+    ) {
+      await deleteAsset();
+      throw new AppError({
+        statusCode: 400,
+        code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
+        messageAr:
+          'الملف اللي وصل Cloudinary مختلف عن الملف المعلن (الحجم أو الصيغة)؛ أعد الرفع.',
+      });
+    }
+
+    // Stream the stored bytes once: hash everything, keep documents whole
+    // for OOXML validation, keep only a prefix of videos.
+    const hash = createHash('sha256');
+    const keptChunks: Buffer[] = [];
+    let keptBytes = 0;
+    let streamedBytes = 0;
+    const keepLimit =
+      slot.fileKind === 'video' ? 64 * 1024 : Number.MAX_SAFE_INTEGER;
+    try {
+      for await (const chunk of storage.openReadStream(asset.storageKey)) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        streamedBytes += buf.byteLength;
+        hash.update(buf);
+        if (keptBytes < keepLimit) {
+          const slice = buf.subarray(0, keepLimit - keptBytes);
+          keptChunks.push(slice);
+          keptBytes += slice.byteLength;
+        }
+      }
+    } catch {
+      await deleteAsset();
+      throw new AppError({
+        statusCode: 502,
+        code: API_ERROR_CODES.INTERNAL_ERROR,
+        messageAr:
+          'تعذر التحقق من الملف على Cloudinary بعد الرفع؛ لو الملف PDF تأكد من تفعيل Allow delivery of PDF and ZIP في إعدادات Cloudinary ثم أعد الرفع.',
+      });
+    }
+
+    if (streamedBytes !== asset.byteSize) {
+      await deleteAsset();
+      throw new AppError({
+        statusCode: 400,
+        code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
+        messageAr: 'حجم الملف على Cloudinary غير مكتمل؛ أعد الرفع مرة أخرى.',
+      });
+    }
+
+    let validated;
+    try {
+      validated = await validateChecklistFile({
+        slot: slot.toObject(),
+        buffer: Buffer.concat(keptChunks),
+        originalFilename: input.originalFilename,
+        actualByteSize: streamedBytes,
+      });
+    } catch (err) {
+      await deleteAsset();
+      throw err;
+    }
+    if (validated.extension !== declared.extension) {
+      await deleteAsset();
+      throw new AppError({
+        statusCode: 400,
+        code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
+        messageAr:
+          'صيغة الملف الفعلية مختلفة عن امتداده؛ أعد رفع ملف بالصيغة الصحيحة.',
+      });
+    }
+
+    return finalizeChecklistUpload({
+      actor,
+      slot,
+      isUniversityPlan,
+      originalFilename: input.originalFilename,
+      noteAr: input.noteAr ?? null,
+      req,
+      validated,
+      byteSize: streamedBytes,
+      sha256Checksum: hash.digest('hex'),
+      storageProviderName: storage.providerName,
+      storageKey: asset.storageKey,
+      deleteStoredObject: () => storage.deleteObject(asset.storageKey),
+    });
   }
 
   static async approveSlot(params: {
@@ -814,6 +1133,62 @@ export class ChecklistService {
     }));
   }
 
+  /**
+   * Short-lived signed Cloudinary URL for viewing the current file without
+   * proxying bytes through the API function. Local storage returns null and
+   * the client falls back to the authenticated blob download.
+   */
+  static async getFileUrl(params: {
+    actor: AuthenticatedActor;
+    slotId: string;
+  }): Promise<ChecklistFileUrlDto> {
+    const { actor } = params;
+    const slot = await loadSlotOr404(params.slotId);
+    if (slot.facultyId) {
+      assertCanViewFaculty(actor, slot.facultyId);
+    } else if (
+      actor.role !== USER_ROLES.CENTER_ADMIN &&
+      actor.role !== USER_ROLES.REVIEWER &&
+      actor.role !== USER_ROLES.FACULTY_UNIT_DIRECTOR
+    ) {
+      throw forbidden('عرض الخطة الاستراتيجية للجامعة متاح للمركز والكليات.');
+    }
+    if (!slot.currentVersionId) {
+      throw new AppError({
+        statusCode: 404,
+        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+        messageAr: 'البند ده لسه ما اترفعلوش ملف.',
+      });
+    }
+    const version = await ChecklistFileVersionModel.findById(
+      slot.currentVersionId,
+    )
+      .select('+storageKey')
+      .lean<ChecklistFileVersionRaw & { storageKey: string }>();
+    if (!version) {
+      throw new AppError({
+        statusCode: 404,
+        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+        messageAr: 'ملف البند غير موجود.',
+      });
+    }
+    const storage = getStorageProviderByName(version.storageProvider);
+    if (!storage.createSignedDownloadUrl) {
+      return { url: null, expiresAt: null };
+    }
+    if (!(await storage.exists(version.storageKey))) {
+      throw new AppError({
+        statusCode: 404,
+        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+        messageAr: 'ملف البند غير متاح على وحدة التخزين.',
+      });
+    }
+    const signed = await storage.createSignedDownloadUrl(version.storageKey);
+    return signed
+      ? { url: signed.url, expiresAt: signed.expiresAt.toISOString() }
+      : { url: null, expiresAt: null };
+  }
+
   static async downloadCurrentFile(params: {
     actor: AuthenticatedActor;
     slotId: string;
@@ -851,7 +1226,7 @@ export class ChecklistService {
       });
     }
 
-    const storage = getStorageProvider();
+    const storage = getStorageProviderByName(version.storageProvider);
     if (!(await storage.exists(version.storageKey))) {
       throw new AppError({
         statusCode: 404,

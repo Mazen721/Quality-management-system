@@ -32,6 +32,9 @@ export function NotificationsPage() {
   const listQuery = useQuery({
     queryKey: ['notifications', 'page', page, unreadOnly],
     queryFn: () => fetchNotifications({ page, limit: 15, unreadOnly }),
+    // REST polling instead of Socket.io (Vercel serverless backend).
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
   });
 
   const markReadMutation = useMutation({
@@ -67,7 +70,7 @@ export function NotificationsPage() {
             مركز الإشعارات
           </h1>
           <p className="mt-1 text-sm text-[#475569]">
-            متابعة التنبيهات الفورية الخاصة بأحداث الرفع والمراجعات والاعتماد النهائي.
+            متابعة تنبيهات رفع الملفات ومراجعة المركز والاعتماد.
           </p>
         </div>
 
@@ -154,7 +157,7 @@ export function NotificationsPage() {
           descriptionAr={
             unreadOnly
               ? 'تمت قراءة جميع الإشعارات المتاحة لك.'
-              : 'ستظهر هنا جميع تنبيهات الأحداث والمراجعات والملاحظات فور صدورها.'
+              : 'ستظهر هنا تنبيهات الرفع والمراجعة والاعتماد أول ما تصدر.'
           }
         />
       ) : (

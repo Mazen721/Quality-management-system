@@ -75,7 +75,11 @@ const documentVersionSchema = new Schema(
     storageProvider: {
       type: String,
       required: true,
-      enum: [STORAGE_PROVIDERS.LOCAL, STORAGE_PROVIDERS.S3],
+      enum: [
+        STORAGE_PROVIDERS.LOCAL,
+        STORAGE_PROVIDERS.S3,
+        STORAGE_PROVIDERS.CLOUDINARY,
+      ],
       default: STORAGE_PROVIDERS.LOCAL,
     },
     storageKey: {
