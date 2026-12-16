@@ -310,14 +310,14 @@ function hashCode(text: string): number {
   return hash;
 }
 
-/** Arts faculty mirrors the approved concept exactly (11/18 approved). */
+/** Arts faculty: light demo mix (8/18 approved, 11/18 filled). */
 const ARTS_PATTERN: Record<string, ChecklistStatus> = {
   'faculty-strategic-plan|': CHECKLIST_STATUSES.APPROVED,
   'undergrad-bylaw|': CHECKLIST_STATUSES.APPROVED,
   'postgrad-bylaw|': CHECKLIST_STATUSES.WAITING_REVIEW,
   'self-study|': CHECKLIST_STATUSES.NEEDS_MODIFICATION,
   'annual-report|2024': CHECKLIST_STATUSES.APPROVED,
-  'annual-report|2025': CHECKLIST_STATUSES.APPROVED,
+  'annual-report|2025': CHECKLIST_STATUSES.MISSING,
   'annual-report|2026': CHECKLIST_STATUSES.WAITING_REVIEW,
   'supporting-docs-index|': CHECKLIST_STATUSES.APPROVED,
   'unit-manager-selection|': CHECKLIST_STATUSES.MISSING,
@@ -325,13 +325,15 @@ const ARTS_PATTERN: Record<string, ChecklistStatus> = {
   'evacuation-video|2024 / 2025': CHECKLIST_STATUSES.APPROVED,
   'evacuation-video|2025 / 2026': CHECKLIST_STATUSES.MISSING,
   'training-plan|': CHECKLIST_STATUSES.APPROVED,
-  'teaching-strategies|': CHECKLIST_STATUSES.APPROVED,
-  'student-guide|': CHECKLIST_STATUSES.APPROVED,
+  'teaching-strategies|': CHECKLIST_STATUSES.MISSING,
+  'student-guide|': CHECKLIST_STATUSES.MISSING,
 };
 
+// Light demo data (Mazen, 2026-12-16): roughly half to two-thirds of
+// slots filled per faculty, not a fully-loaded history.
 const TARGET_APPROVED_FRACTION: Record<string, number> = {
-  MED: 0.82, DENT: 0.75, ENG: 0.72, PHARM: 0.71,
-  ECON: 0.68, NURS: 0.63, AHST: 0.59,
+  MED: 0.56, DENT: 0.53, ENG: 0.5, PHARM: 0.5,
+  ECON: 0.47, NURS: 0.44, AHST: 0.41,
 };
 
 export async function seedChecklistDemoData(

@@ -445,7 +445,7 @@ describe('002 checklist: sync, percentages, permissions, in-item review', () => 
     expect(afterDeactivate.counts.total).toBe(17);
   });
 
-  it('demo seed fills the new shape with varied statuses (Arts 11/18 like the concept)', async () => {
+  it('demo seed fills the new shape lightly with varied statuses (Arts 8/18 approved)', async () => {
     await seedChecklistDemoData();
     const centerToken = await demoSignIn('center.director@mnu.edu.eg');
 
@@ -455,18 +455,18 @@ describe('002 checklist: sync, percentages, permissions, in-item review', () => 
     expect(home.status).toBe(200);
     const data = home.body.data as ChecklistHomeDto;
     expect(data.faculties).toHaveLength(8);
-    expect(data.university.percentage).toBeGreaterThan(50);
-    expect(data.university.percentage).toBeLessThan(90);
+    expect(data.university.percentage).toBeGreaterThan(35);
+    expect(data.university.percentage).toBeLessThan(70);
 
     const arts = await facultyPage(centerToken, 'ARTS');
     expect(arts.counts).toMatchObject({
       total: 18,
-      approved: 11,
-      uploaded: 15,
+      approved: 8,
+      uploaded: 11,
       waitingReview: 3,
       needsModification: 1,
-      missing: 3,
-      percentage: 61,
+      missing: 7,
+      percentage: 44,
     });
     const plan = slotByKey(arts, 'university-strategic-plan');
     expect(plan.currentVersion).not.toBeNull();
@@ -476,6 +476,6 @@ describe('002 checklist: sync, percentages, permissions, in-item review', () => 
     await seedChecklistDemoData();
     expect(await ChecklistSlotModel.countDocuments()).toBe(slotsBefore);
     const artsAgain = await facultyPage(centerToken, 'ARTS');
-    expect(artsAgain.counts.approved).toBe(11);
+    expect(artsAgain.counts.approved).toBe(8);
   });
 });
