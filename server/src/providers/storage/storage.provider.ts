@@ -12,8 +12,10 @@ const providersByName = new Map<string, IStorageProvider>();
 /**
  * Storage driver selection by env:
  * - local (default): dev/tests, files under STORAGE_LOCAL_DIR.
- * - cloudinary: Vercel deployment; required when VERCEL is set (enforced in
- *   env validation because the serverless filesystem is ephemeral).
+ * - cloudinary: Vercel deployment once Mazen adds the keys. Until then the
+ *   app boots on ephemeral local (/tmp) storage by his decision; uploads
+ *   work but may be lost on redeploy, and files over Vercel's ~4.5 MB
+ *   request-body cap cannot upload until Cloudinary is configured.
  */
 export function getStorageProvider(): IStorageProvider {
   const env = loadEnv();
@@ -24,8 +26,19 @@ export function getStorageProvider(): IStorageProvider {
     return cachedStorageProvider;
   }
 
-  if (env.STORAGE_DRIVER === 'cloudinary') {
+  if (
+    env.STORAGE_DRIVER === 'cloudinary' &&
+    env.CLOUDINARY_CLOUD_NAME &&
+    env.CLOUDINARY_API_KEY &&
+    env.CLOUDINARY_API_SECRET
+  ) {
     cachedStorageProvider = new CloudinaryStorageProvider();
+  } else if (env.STORAGE_DRIVER === 'cloudinary') {
+    // Keys not added yet: boot anyway on ephemeral local storage.
+    console.warn(
+      '[storage] STORAGE_DRIVER=cloudinary but CLOUDINARY_* keys are missing; falling back to ephemeral local storage.',
+    );
+    cachedStorageProvider = new LocalDiskStorageProvider();
   } else if (env.STORAGE_DRIVER === 'local') {
     cachedStorageProvider = new LocalDiskStorageProvider();
   } else {

@@ -65,6 +65,17 @@ export async function uploadChecklistFile(
     intent = res.data;
   } catch (err) {
     if (err instanceof ApiClientError && err.status === 501) {
+      // Interim Vercel deploy without Cloudinary: small files upload
+      // ephemerally, but anything over the function's ~4.5 MB body cap
+      // cannot pass until the Cloudinary keys are added.
+      if (err.messageAr.includes('Cloudinary') && file.size > 4_500_000) {
+        throw new ApiClientError({
+          status: 413,
+          code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
+          messageAr:
+            'الملف أكبر من 4.5 ميجابايت، وCloudinary لسه مش مضبوط على السيرفر، فالرفع مش هيعدي دلوقتي. جرّب ملف أصغر، أو استنى لحد ما مفاتيح Cloudinary تتضاف.',
+        });
+      }
       return uploadChecklistFileMultipart(slotId, file);
     }
     throw err;

@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 /**
  * Vercel serverless shape: no listen(), lazy cached Mongoose connection on
- * first request, Cloudinary storage enforced by env validation.
+ * first request. Cloudinary is opt-in: the first deploy boots with no
+ * Cloudinary env vars on ephemeral local storage (Mazen, 2026-12-16).
  * Env must be set before importing the app (loadEnv caches), hence the
  * dynamic imports.
  */
@@ -23,12 +24,43 @@ describe('Vercel serverless entry', () => {
     await mongod.stop();
   });
 
-  it('rejects local storage on Vercel at env validation', async () => {
+  it('boots on Vercel with no Cloudinary env vars (ephemeral local fallback)', async () => {
     vi.resetModules();
     process.env.VERCEL = '1';
+    process.env.NODE_ENV = 'production';
+    process.env.MONGODB_URI = mongod.getUri('qms_vercel_local_test');
     process.env.STORAGE_DRIVER = 'local';
+    delete process.env.CLOUDINARY_CLOUD_NAME;
+    delete process.env.CLOUDINARY_API_KEY;
+    delete process.env.CLOUDINARY_API_SECRET;
+    process.env.JWT_ACCESS_SECRET = 'test-access-secret-at-least-16-chars';
+    process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-at-least-16-chars';
+    process.env.CLIENT_URL = 'https://qms-frontend.example.vercel.app';
+
     const { loadEnv } = await import('../config/env.js');
-    expect(() => loadEnv()).toThrow(/STORAGE_DRIVER/);
+    expect(() => loadEnv()).not.toThrow();
+    const { getStorageProvider } = await import(
+      '../providers/storage/storage.provider.js'
+    );
+    expect(getStorageProvider().providerName).toBe('LOCAL');
+
+    const { default: app } = await import('../../api/index.js');
+    const health = await request(app).get('/api/health');
+    expect(health.status).toBe(200);
+    expect(health.body.data.db).toBe('connected');
+  });
+
+  it('falls back instead of crashing when cloudinary is selected without keys', async () => {
+    vi.resetModules();
+    process.env.VERCEL = '1';
+    process.env.STORAGE_DRIVER = 'cloudinary';
+    delete process.env.CLOUDINARY_CLOUD_NAME;
+    delete process.env.CLOUDINARY_API_KEY;
+    delete process.env.CLOUDINARY_API_SECRET;
+    const { getStorageProvider } = await import(
+      '../providers/storage/storage.provider.js'
+    );
+    expect(getStorageProvider().providerName).toBe('LOCAL');
   });
 
   it('connects lazily on first request and serves health without listen()', async () => {

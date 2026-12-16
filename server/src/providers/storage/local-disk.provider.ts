@@ -19,6 +19,16 @@ export class LocalDiskStorageProvider implements IStorageProvider {
 
   constructor(rootDir?: string) {
     const configured = rootDir ?? loadEnv().STORAGE_LOCAL_DIR;
+    if (process.env.VERCEL && !rootDir) {
+      // Interim deploy before Cloudinary keys exist (Mazen, 2026-12-16):
+      // the only writable place is /tmp and it is ephemeral — uploads work
+      // but may vanish on redeploy/cold start. Never crash for it.
+      this.rootDir = '/tmp/qms-storage';
+      console.warn(
+        '[storage] Vercel without Cloudinary: using ephemeral /tmp storage; uploads may be lost on redeploy until CLOUDINARY_* env vars are set.',
+      );
+      return;
+    }
     this.rootDir = path.resolve(process.cwd(), configured);
   }
 

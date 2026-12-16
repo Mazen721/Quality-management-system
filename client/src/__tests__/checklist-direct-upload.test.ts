@@ -103,6 +103,26 @@ describe('checklist direct-to-Cloudinary upload (client)', () => {
     expect(urls).toHaveLength(2);
   });
 
+  it('rejects >4.5MB with a clear Arabic error before Cloudinary is configured', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/direct-upload-intent')) {
+        return errorResponse(
+          501,
+          'Cloudinary لسه مش مضبوط على السيرفر: الملفات الصغيرة هتترفع مؤقتًا',
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const big = new File([new Uint8Array(5_000_000)], 'evacuation.mp4', {
+      type: 'video/mp4',
+    });
+    await expect(uploadChecklistFile('s1', big)).rejects.toMatchObject({
+      status: 413,
+      messageAr: expect.stringContaining('Cloudinary'),
+    });
+  });
+
   it('opens Cloudinary files via the signed file-url', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);

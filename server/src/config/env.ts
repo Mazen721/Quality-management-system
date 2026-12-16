@@ -49,31 +49,6 @@ const envSchema = z
       .default('مركز الجودة والاعتماد الأكاديمي <qms-noreply@mnu.edu.eg>'),
   })
   .superRefine((data, ctx) => {
-    if (data.STORAGE_DRIVER === 'cloudinary') {
-      for (const key of [
-        'CLOUDINARY_CLOUD_NAME',
-        'CLOUDINARY_API_KEY',
-        'CLOUDINARY_API_SECRET',
-      ] as const) {
-        if (!data[key]) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: [key],
-            message: `${key} must be set when STORAGE_DRIVER=cloudinary.`,
-          });
-        }
-      }
-    }
-
-    if (data.VERCEL && data.STORAGE_DRIVER !== 'cloudinary') {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['STORAGE_DRIVER'],
-        message:
-          'STORAGE_DRIVER must be cloudinary on Vercel; the serverless filesystem is ephemeral.',
-      });
-    }
-
     if (data.NODE_ENV !== 'production') {
       return;
     }

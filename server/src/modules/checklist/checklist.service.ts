@@ -806,11 +806,15 @@ export class ChecklistService {
 
     const storage = getStorageProvider();
     if (!storage.createSignedDirectUpload) {
+      const cloudinaryPending =
+        Boolean(process.env.VERCEL) ||
+        process.env.STORAGE_DRIVER === 'cloudinary';
       throw new AppError({
         statusCode: 501,
         code: API_ERROR_CODES.INTERNAL_ERROR,
-        messageAr:
-          'الرفع المباشر غير مفعّل على وحدة التخزين الحالية؛ هيتم الرفع بالطريقة العادية.',
+        messageAr: cloudinaryPending
+          ? 'Cloudinary لسه مش مضبوط على السيرفر: الملفات الصغيرة هتترفع مؤقتًا وممكن تضيع مع إعادة النشر، والملفات الأكبر من 4.5 ميجابايت مش هتترفع لحد ما مفاتيح Cloudinary تتضاف.'
+          : 'الرفع المباشر غير مفعّل على وحدة التخزين الحالية؛ هيتم الرفع بالطريقة العادية.',
       });
     }
     const logicalKey = `checklist/${slot._id.toHexString()}/direct-${randomUUID()}.${declared.extension}`;
@@ -1180,7 +1184,8 @@ export class ChecklistService {
       throw new AppError({
         statusCode: 404,
         code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
-        messageAr: 'ملف البند غير متاح على وحدة التخزين.',
+        messageAr:
+          'ملف البند غير متاح حاليًا على وحدة التخزين؛ لو النشر لسه من غير Cloudinary فالملفات المؤقتة ممكن تضيع مع إعادة النشر.',
       });
     }
     const signed = await storage.createSignedDownloadUrl(version.storageKey);
@@ -1231,7 +1236,8 @@ export class ChecklistService {
       throw new AppError({
         statusCode: 404,
         code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
-        messageAr: 'ملف البند غير متاح على وحدة التخزين.',
+        messageAr:
+          'ملف البند غير متاح حاليًا على وحدة التخزين؛ لو النشر لسه من غير Cloudinary فالملفات المؤقتة ممكن تضيع مع إعادة النشر.',
       });
     }
 

@@ -73,6 +73,11 @@ approved as the visual reference
     "Allow delivery of PDF and ZIP files" must be enabled for PDF viewing.
     Full steps/env names: `DEPLOY.md`. Deployment itself still needs
     Mazen's explicit push/deploy order; secrets are pasted by him in Vercel.
+    First deploy goes WITHOUT Cloudinary (Mazen, 2026-12-16): the app boots
+    and the demo works with no Cloudinary env vars, uploads fall back to
+    ephemeral /tmp storage (small files work, may vanish on redeploy,
+    >4.5 MB rejected with a clear Arabic error, never a crash), and the
+    signed direct path activates once he adds the keys + redeploys.
 
 ## Scope
 
