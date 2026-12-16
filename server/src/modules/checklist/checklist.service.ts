@@ -129,8 +129,13 @@ async function upsertSlotSeed(seed: SlotSeed): Promise<void> {
     { facultyId: seed.facultyId, itemKey: seed.itemKey, subKey: seed.subKey },
     {
       $setOnInsert: {
-        ...seed,
-        isActive: true,
+        facultyId: seed.facultyId,
+        programId: seed.programId,
+        itemKey: seed.itemKey,
+        subKey: seed.subKey,
+        groupNumber: seed.groupNumber,
+        fileKind: seed.fileKind,
+        countedInPercentage: seed.countedInPercentage,
         status: CHECKLIST_STATUSES.MISSING,
         currentVersionId: null,
         reviewNoteAr: null,
@@ -227,6 +232,20 @@ export function computeChecklistCounts(
     missing,
     percentage: total === 0 ? 0 : Math.round((approved / total) * 100),
   };
+}
+
+function normalizeUploadedFilename(rawFilename: string): string {
+  const trimmed = rawFilename.trim();
+  if (!trimmed) return 'document';
+  const hasArabic = /[\u0600-\u06FF]/.test(trimmed);
+  const isLatin1Range = [...trimmed].every((ch) => ch.charCodeAt(0) <= 0xff);
+  if (!hasArabic && isLatin1Range) {
+    const decoded = Buffer.from(trimmed, 'latin1').toString('utf8');
+    if (!decoded.includes('\uFFFD') && /[\u0600-\u06FF]/.test(decoded)) {
+      return decoded.slice(0, 255);
+    }
+  }
+  return trimmed.slice(0, 255);
 }
 
 function forbidden(messageAr: string): AppError {
@@ -543,7 +562,7 @@ export class ChecklistService {
         slotId: slot._id,
         facultyId: slot.facultyId,
         versionNumber,
-        originalFilename: file.originalname.slice(0, 255),
+        originalFilename: normalizeUploadedFilename(file.originalname),
         fileFormat: validated.fileFormat,
         mimeType: validated.mimeType,
         byteSize: put.byteSize,

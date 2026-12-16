@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
@@ -22,21 +22,12 @@ import {
   ProtectedRoute,
   PublicOnlyRoute,
 } from '@/features/auth/ProtectedRoute';
-import { FacultyDashboardPage } from '@/features/dashboards/FacultyDashboardPage';
-import { ProgramDashboardPage } from '@/features/dashboards/ProgramDashboardPage';
-import { UniversityDashboardPage } from '@/features/dashboards/UniversityDashboardPage';
-import { CenterEventsPage } from '@/features/events/CenterEventsPage';
-import { EventDetailPage } from '@/features/events/EventDetailPage';
-import { FacultyEventsPage } from '@/features/events/FacultyEventsPage';
+import { FacultiesHomePage } from '@/features/checklist/FacultiesHomePage';
+import { FacultyChecklistPage } from '@/features/checklist/FacultyChecklistPage';
 import { FacultiesPage } from '@/features/hierarchy/FacultiesPage';
 import { ProgramsPage } from '@/features/hierarchy/ProgramsPage';
 import { NotificationBellPopover } from '@/features/notifications/NotificationBellPopover';
 import { NotificationsPage } from '@/features/notifications/NotificationsPage';
-import { ReportsPage } from '@/features/reports/ReportsPage';
-import { CenterSubmissionsPage } from '@/features/submissions/CenterSubmissionsPage';
-import { FacultySubmissionsPage } from '@/features/submissions/FacultySubmissionsPage';
-import { ReviewerQueuePage } from '@/features/submissions/ReviewerQueuePage';
-import { SubmissionDetailPage } from '@/features/submissions/SubmissionDetailPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { AppShell } from '@/layouts/AppShell';
 import { apiRequest } from '@/lib/api-client';
@@ -217,7 +208,7 @@ function SystemAdminHomeCard() {
         },
         {
           ok: activeReviewersCount > 0,
-          labelAr: `يوجد مراجعون نشطون جاهزون للتوجيه (${activeReviewersCount} مراجع)`,
+          labelAr: `حسابات المراجعين النشطة (${activeReviewersCount} مراجع) — عرض فقط`,
         },
         {
           ok: inactiveCount === 0,
@@ -237,7 +228,7 @@ function SystemAdminHomeCard() {
         </h1>
         <p className="mt-1 text-sm text-[#475569]">
           شغلُك هنا الإعداد بس: الكليات والبرامج والحسابات — شغل الجودة نفسه
-          بيتم من حسابات المركز والكليات والمراجعين.
+          بيتم من حسابات المركز ومديري وحدات الجودة بالكليات.
         </p>
       </div>
 
@@ -256,7 +247,7 @@ function SystemAdminHomeCard() {
             value: overview ? users.length : '—',
           },
           {
-            labelAr: 'مراجع نشط',
+            labelAr: 'مراجع (عرض فقط)',
             value: overview ? activeReviewersCount : '—',
           },
         ].map((stat) => (
@@ -351,8 +342,8 @@ function SystemAdminHomeCard() {
               </p>
             ))}
             <p className="border-t border-[#f1f5f9] pt-3 text-xs text-[#64748b]">
-              لو أي بند ناقص، كمّله من الكروت اللي فوق قبل ما المركز يبدأ ينشر
-              أحداث الرفع.
+              لو أي بند ناقص، كمّله من الكروت اللي فوق عشان ملفات الكليات
+              تظهر كاملة عند المركز.
             </p>
           </div>
         </section>
@@ -365,10 +356,6 @@ function RoleHomePage() {
   const { user } = useAuth();
   if (!user) return null;
 
-  if (user.role === USER_ROLES.REVIEWER) {
-    return <Navigate to="/reviews" replace />;
-  }
-
   if (user.role === USER_ROLES.SYSTEM_ADMIN) {
     return (
       <AuthenticatedShellFrame pageTitleAr="الرئيسية">
@@ -377,55 +364,34 @@ function RoleHomePage() {
     );
   }
 
-  if (user.role === USER_ROLES.CENTER_ADMIN) {
+  if (user.role === USER_ROLES.FACULTY_UNIT_DIRECTOR) {
     return (
-      <AuthenticatedShellFrame pageTitleAr="لوحة الجامعة">
-        <UniversityDashboardPage />
+      <AuthenticatedShellFrame pageTitleAr="ملف كليتي">
+        {user.facultyId ? (
+          <FacultyChecklistPage facultyId={user.facultyId} showBackLink={false} />
+        ) : (
+          <p className="mx-auto max-w-xl rounded-[18px] border border-[#f3b8c6] bg-[#fff1f2] p-6 text-center font-bold text-[#be123c]">
+            حسابك مش مربوط بكلية بعد؛ كلم مسؤول النظام عشان يربط الحساب بكليتك.
+          </p>
+        )}
       </AuthenticatedShellFrame>
     );
   }
 
+  // Centre admin + reviewer (read-only): the faculties list.
   return (
-    <AuthenticatedShellFrame pageTitleAr="لوحة الكلية">
-      <FacultyDashboardPage />
+    <AuthenticatedShellFrame pageTitleAr="الكليات">
+      <FacultiesHomePage />
     </AuthenticatedShellFrame>
   );
 }
 
-function RoleEventsPage() {
-  const { user } = useAuth();
-  if (!user) return null;
-
-  if (user.role === USER_ROLES.CENTER_ADMIN) {
-    return (
-      <AuthenticatedShellFrame pageTitleAr="أحداث الرفع">
-        <CenterEventsPage />
-      </AuthenticatedShellFrame>
-    );
-  }
-
+function FacultyChecklistRoute() {
+  const { facultyId } = useParams();
+  if (!facultyId) return <Navigate to="/" replace />;
   return (
-    <AuthenticatedShellFrame pageTitleAr="الأحداث المطلوبة">
-      <FacultyEventsPage />
-    </AuthenticatedShellFrame>
-  );
-}
-
-function RoleSubmissionsPage() {
-  const { user } = useAuth();
-  if (!user) return null;
-
-  if (user.role === USER_ROLES.CENTER_ADMIN) {
-    return (
-      <AuthenticatedShellFrame pageTitleAr="إدارة التسليمات">
-        <CenterSubmissionsPage />
-      </AuthenticatedShellFrame>
-    );
-  }
-
-  return (
-    <AuthenticatedShellFrame pageTitleAr="وثائق الكلية">
-      <FacultySubmissionsPage />
+    <AuthenticatedShellFrame pageTitleAr="ملف الكلية">
+      <FacultyChecklistPage facultyId={facultyId} />
     </AuthenticatedShellFrame>
   );
 }
@@ -485,51 +451,7 @@ export function AppRoutes() {
       />
 
       <Route
-        path="/events"
-        element={
-          <ProtectedRoute
-            allowedRoles={[
-              USER_ROLES.CENTER_ADMIN,
-              USER_ROLES.FACULTY_UNIT_DIRECTOR,
-            ]}
-          >
-            <RoleEventsPage />
-          </ProtectedRoute>
-        }
-      />
-
-      <Route
-        path="/events/:id"
-        element={
-          <ProtectedRoute
-            allowedRoles={[
-              USER_ROLES.CENTER_ADMIN,
-              USER_ROLES.FACULTY_UNIT_DIRECTOR,
-            ]}
-          >
-            <AuthenticatedShellFrame pageTitleAr="تفاصيل الحدث">
-              <EventDetailPage />
-            </AuthenticatedShellFrame>
-          </ProtectedRoute>
-        }
-      />
-
-      <Route
-        path="/submissions"
-        element={
-          <ProtectedRoute
-            allowedRoles={[
-              USER_ROLES.CENTER_ADMIN,
-              USER_ROLES.FACULTY_UNIT_DIRECTOR,
-            ]}
-          >
-            <RoleSubmissionsPage />
-          </ProtectedRoute>
-        }
-      />
-
-      <Route
-        path="/submissions/:id"
+        path="/faculties/:facultyId"
         element={
           <ProtectedRoute
             allowedRoles={[
@@ -538,68 +460,7 @@ export function AppRoutes() {
               USER_ROLES.REVIEWER,
             ]}
           >
-            <AuthenticatedShellFrame pageTitleAr="تفاصيل التسليم والمراجعة">
-              <SubmissionDetailPage />
-            </AuthenticatedShellFrame>
-          </ProtectedRoute>
-        }
-      />
-
-      <Route
-        path="/reviews"
-        element={
-          <ProtectedRoute allowedRoles={[USER_ROLES.REVIEWER]}>
-            <AuthenticatedShellFrame pageTitleAr="المراجعات المسندة">
-              <ReviewerQueuePage />
-            </AuthenticatedShellFrame>
-          </ProtectedRoute>
-        }
-      />
-
-      <Route
-        path="/dashboards/faculties/:facultyId"
-        element={
-          <ProtectedRoute
-            allowedRoles={[
-              USER_ROLES.CENTER_ADMIN,
-              USER_ROLES.FACULTY_UNIT_DIRECTOR,
-            ]}
-          >
-            <AuthenticatedShellFrame pageTitleAr="لوحة متابعة الكلية">
-              <FacultyDashboardPage />
-            </AuthenticatedShellFrame>
-          </ProtectedRoute>
-        }
-      />
-
-      <Route
-        path="/dashboards/programs/:programId"
-        element={
-          <ProtectedRoute
-            allowedRoles={[
-              USER_ROLES.CENTER_ADMIN,
-              USER_ROLES.FACULTY_UNIT_DIRECTOR,
-            ]}
-          >
-            <AuthenticatedShellFrame pageTitleAr="لوحة متابعة البرنامج">
-              <ProgramDashboardPage />
-            </AuthenticatedShellFrame>
-          </ProtectedRoute>
-        }
-      />
-
-      <Route
-        path="/reports"
-        element={
-          <ProtectedRoute
-            allowedRoles={[
-              USER_ROLES.CENTER_ADMIN,
-              USER_ROLES.FACULTY_UNIT_DIRECTOR,
-            ]}
-          >
-            <AuthenticatedShellFrame pageTitleAr="التقارير والتصدير">
-              <ReportsPage />
-            </AuthenticatedShellFrame>
+            <FacultyChecklistRoute />
           </ProtectedRoute>
         }
       />

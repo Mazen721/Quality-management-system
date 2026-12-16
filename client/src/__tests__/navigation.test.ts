@@ -43,4 +43,39 @@ describe('navigation config', () => {
   it('centre admin has no secondary more-links (audit is system-admin only)', () => {
     expect(getSecondaryMoreLinks(USER_ROLES.CENTER_ADMIN)).toEqual([]);
   });
+
+  it('002 simplification: centre/faculty/reviewer nav has no events, submissions, reports or dashboards', () => {
+    const forbidden = ['/events', '/submissions', '/reports', '/reviews'];
+    for (const role of [
+      USER_ROLES.CENTER_ADMIN,
+      USER_ROLES.FACULTY_UNIT_DIRECTOR,
+      USER_ROLES.REVIEWER,
+    ]) {
+      const items = [
+        ...getDesktopNavItems(role),
+        ...getMobileDockItems(role),
+      ];
+      for (const item of items) {
+        expect(forbidden).not.toContain(item.to);
+        expect(item.to.startsWith('/dashboards')).toBe(false);
+      }
+    }
+  });
+
+  it('002 simplification: centre and reviewer start at faculties, faculty at own file, both via /', () => {
+    expect(getDesktopNavItems(USER_ROLES.CENTER_ADMIN)[0].labelAr).toBe('الكليات');
+    expect(getDesktopNavItems(USER_ROLES.REVIEWER)[0].labelAr).toBe('الكليات');
+    expect(
+      getDesktopNavItems(USER_ROLES.FACULTY_UNIT_DIRECTOR)[0].labelAr,
+    ).toBe('ملف كليتي');
+    expect(
+      getMobileDockItems(USER_ROLES.CENTER_ADMIN).map((i) => i.mobileDockLabelAr),
+    ).toEqual(['الكليات', 'الإشعارات', 'حسابي']);
+  });
+
+  it('system admin keeps setup nav including audit', () => {
+    expect(
+      getDesktopNavItems(USER_ROLES.SYSTEM_ADMIN).map((i) => i.to),
+    ).toEqual(['/', '/faculties', '/programs', '/users', '/audit-logs']);
+  });
 });
