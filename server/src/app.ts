@@ -7,6 +7,7 @@ import { loadEnv, type ServerEnv } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
 import { authRateLimiter } from './middlewares/rateLimiter.js';
 import { auditRouter } from './modules/audit/audit.routes.js';
+import { checklistRouter } from './modules/checklist/checklist.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { dashboardsRouter } from './modules/dashboards/dashboards.routes.js';
 import { eventsRouter } from './modules/events/events.routes.js';
@@ -53,6 +54,7 @@ export function createApp(env: ServerEnv = loadEnv()): Express {
   app.use('/api/dashboards', dashboardsRouter);
   app.use('/api/reports', reportsRouter);
   app.use('/api/audit-logs', auditRouter);
+  app.use('/api/checklist', checklistRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

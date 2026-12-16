@@ -1,0 +1,152 @@
+import type { NextFunction, Request, Response } from 'express';
+import {
+  checklistUploadFieldsSchema,
+  type RequestModificationInput,
+} from '@qms/shared';
+import { getAuthenticatedActor } from '../../middlewares/rbac.middleware.js';
+import { sendSuccess } from '../../utils/api-response.js';
+import { AppError, formatZodIssues } from '../../utils/app-error.js';
+import { API_ERROR_CODES } from '@qms/shared';
+import { ChecklistService } from './checklist.service.js';
+
+export class ChecklistController {
+  static async home(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      sendSuccess(res, await ChecklistService.getHome(actor));
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async facultyPage(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      sendSuccess(
+        res,
+        await ChecklistService.getFacultyPage(
+          actor,
+          String(req.params.facultyId),
+        ),
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async upload(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      const parsed = checklistUploadFieldsSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new AppError({
+          statusCode: 400,
+          code: API_ERROR_CODES.VALIDATION_ERROR,
+          messageAr:
+            parsed.error.issues[0]?.message ?? 'البيانات المدخلة غير صالحة.',
+          fieldErrors: formatZodIssues(parsed.error.issues),
+        });
+      }
+      const dto = await ChecklistService.uploadToSlot({
+        actor,
+        slotId: String(req.params.slotId),
+        file: {
+          buffer: req.file!.buffer,
+          originalname: req.file!.originalname,
+        },
+        noteAr: parsed.data.noteAr ?? null,
+        req,
+      });
+      sendSuccess(res, dto, 201);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async approve(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      sendSuccess(
+        res,
+        await ChecklistService.approveSlot({
+          actor,
+          slotId: String(req.params.slotId),
+          req,
+        }),
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async requestModification(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      const body = req.body as RequestModificationInput;
+      sendSuccess(
+        res,
+        await ChecklistService.requestModification({
+          actor,
+          slotId: String(req.params.slotId),
+          noteAr: body.noteAr,
+          req,
+        }),
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async versions(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      sendSuccess(
+        res,
+        await ChecklistService.listVersions(actor, String(req.params.slotId)),
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async download(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      await ChecklistService.downloadCurrentFile({
+        actor,
+        slotId: String(req.params.slotId),
+        res,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+}

@@ -697,4 +697,70 @@ export class NotificationsService {
       actionPath,
     });
   }
+
+  // ---- 002-simplify-checklist notifications ----
+
+  static async notifyChecklistUploaded(params: {
+    slotId: Types.ObjectId;
+    facultyId: Types.ObjectId;
+    facultyNameAr: string;
+    itemTitleAr: string;
+    versionNumber: number;
+  }): Promise<void> {
+    const centerAdmins = deduplicateRecipients(await findActiveCenterAdmins());
+    await dispatchNotifications({
+      recipients: centerAdmins,
+      type: NOTIFICATION_TYPES.VERSION_UPLOADED,
+      titleAr: 'ملف جديد مستني المراجعة',
+      bodyAr: `رفعت ${params.facultyNameAr} ملف «${params.itemTitleAr}» (إصدار ${params.versionNumber}) وهو الآن بانتظار مراجعة المركز.`,
+      entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
+      entityId: params.slotId,
+      eventId: null,
+      submissionId: null,
+      actionPath: `/faculties/${params.facultyId.toHexString()}`,
+    });
+  }
+
+  static async notifyChecklistApproved(params: {
+    slotId: Types.ObjectId;
+    facultyId: Types.ObjectId;
+    itemTitleAr: string;
+  }): Promise<void> {
+    const directors = deduplicateRecipients(
+      await findActiveFacultyDirectors([params.facultyId]),
+    );
+    await dispatchNotifications({
+      recipients: directors,
+      type: NOTIFICATION_TYPES.FINAL_APPROVED,
+      titleAr: 'تم اعتماد بند في ملف الكلية',
+      bodyAr: `اعتمد المركز بند «${params.itemTitleAr}» في ملف كليتكم.`,
+      entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
+      entityId: params.slotId,
+      eventId: null,
+      submissionId: null,
+      actionPath: `/faculties/${params.facultyId.toHexString()}`,
+    });
+  }
+
+  static async notifyChecklistModificationRequested(params: {
+    slotId: Types.ObjectId;
+    facultyId: Types.ObjectId;
+    itemTitleAr: string;
+    noteAr: string;
+  }): Promise<void> {
+    const directors = deduplicateRecipients(
+      await findActiveFacultyDirectors([params.facultyId]),
+    );
+    await dispatchNotifications({
+      recipients: directors,
+      type: NOTIFICATION_TYPES.STATUS_CHANGED,
+      titleAr: 'المركز طلب تعديل بند في ملف الكلية',
+      bodyAr: `طلب المركز تعديل بند «${params.itemTitleAr}»: ${params.noteAr}`,
+      entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
+      entityId: params.slotId,
+      eventId: null,
+      submissionId: null,
+      actionPath: `/faculties/${params.facultyId.toHexString()}`,
+    });
+  }
 }

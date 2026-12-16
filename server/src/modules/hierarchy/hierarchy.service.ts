@@ -18,6 +18,7 @@ import { buildPaginationMeta, type PaginationMeta } from '../../utils/api-respon
 import { AppError } from '../../utils/app-error.js';
 import { escapeRegex } from '../../utils/regex.js';
 import { AuditService, toAuditActor } from '../audit/audit.service.js';
+import { ensureChecklistSlotsForFaculty } from '../checklist/checklist.service.js';
 import { EventsService } from '../events/events.service.js';
 import {
   FacultyModel,
@@ -143,6 +144,7 @@ export class HierarchyService {
 
     const dto = mapFacultyToDto(created);
     await EventsService.syncNeverPublishedDraftEvents();
+    await ensureChecklistSlotsForFaculty(created._id);
 
     await AuditService.record({
       actor: toAuditActor(actor),
@@ -186,6 +188,7 @@ export class HierarchyService {
     if (input.isActive !== undefined) {
       await EventsService.syncNeverPublishedDraftEvents();
     }
+    await ensureChecklistSlotsForFaculty(faculty._id);
     const afterDto = mapFacultyToDto(faculty);
 
     await AuditService.record({
@@ -303,6 +306,7 @@ export class HierarchyService {
 
     const dto = mapProgramToDto(populated ?? created);
     await EventsService.syncNeverPublishedDraftEvents();
+    await ensureChecklistSlotsForFaculty(created.facultyId);
 
     await AuditService.record({
       actor: toAuditActor(actor),
@@ -346,6 +350,7 @@ export class HierarchyService {
     if (input.isActive !== undefined) {
       await EventsService.syncNeverPublishedDraftEvents();
     }
+    await ensureChecklistSlotsForFaculty(program.facultyId);
 
     const populated = await ProgramModel.findById(program._id)
       .populate('facultyId', 'nameAr code isActive')

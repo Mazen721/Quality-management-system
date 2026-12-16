@@ -11,3 +11,4 @@ export * from './schemas/event.schema.js';
 export * from './schemas/submission.schema.js';
 export * from './schemas/report-audit.schema.js';
 export * from './schemas/socket.schema.js';
+export * from './schemas/checklist.schema.js';
