@@ -6,17 +6,6 @@ import {
 } from '@qms/shared';
 import { cn } from '@/lib/cn';
 
-export function formatChecklistDate(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('ar-EG', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  }).format(date);
-}
-
 export function ProgressBar({
   percentage,
   onDark = false,
@@ -84,35 +73,6 @@ export function CenterPill() {
       من المركز
     </span>
   );
-}
-
-/** The one small hint chip on a faculty card, most urgent first. */
-export function facultyHint(counts: ChecklistCountsDto): {
-  labelAr: string;
-  className: string;
-} {
-  if (counts.needsModification > 0) {
-    return {
-      labelAr: `محتاج تعديل ${counts.needsModification}`,
-      className: 'bg-[#ffe4e6] text-[#be123c]',
-    };
-  }
-  if (counts.missing > 0) {
-    return {
-      labelAr: `ناقص ${counts.missing}`,
-      className: 'bg-[#ffe4e6] text-[#be123c]',
-    };
-  }
-  if (counts.waitingReview > 0) {
-    return {
-      labelAr: `مستني مراجعة ${counts.waitingReview}`,
-      className: 'bg-[#fef3c7] text-[#b45309]',
-    };
-  }
-  return {
-    labelAr: 'كل البنود معتمدة',
-    className: 'bg-[#dcfce7] text-[#15803d]',
-  };
 }
 
 export function CountsLine({ counts }: { counts: ChecklistCountsDto }) {

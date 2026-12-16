@@ -16,10 +16,10 @@ import {
   requestChecklistModification,
   uploadChecklistFile,
 } from './checklist.api';
+import { formatChecklistDate } from './checklist-format';
 import {
   CenterPill,
   CountsLine,
-  formatChecklistDate,
   ProgressBar,
   StatusPill,
 } from './checklist-ui';
@@ -379,7 +379,6 @@ export function FacultyChecklistPage({
 
   const page = pageQuery.data;
   const { counts } = page;
-  let lastGroupNumber = 0;
 
   return (
     <div className="mx-auto max-w-[1180px]">
@@ -450,10 +449,11 @@ export function FacultyChecklistPage({
       </section>
 
       <section className="overflow-hidden rounded-[18px] border border-[#e2e8f0] bg-white shadow-card">
-        {page.slots.map((slot) => {
+        {page.slots.map((slot, index) => {
+          const previous = page.slots[index - 1];
           const showGroupTitle =
-            slot.isSubSlot && slot.groupNumber !== lastGroupNumber;
-          lastGroupNumber = slot.groupNumber;
+            slot.isSubSlot &&
+            (!previous || previous.groupNumber !== slot.groupNumber);
           return (
             <Fragment key={slot.id}>
               {showGroupTitle ? (

@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import { ApiClientError } from '@/lib/api-client';
 import { fetchChecklistHome } from './checklist.api';
-import { CountsLine, facultyHint, ProgressBar } from './checklist-ui';
+import { facultyHint } from './checklist-format';
+import { CountsLine, ProgressBar } from './checklist-ui';
 
 export function FacultiesHomePage() {
   const homeQuery = useQuery({
