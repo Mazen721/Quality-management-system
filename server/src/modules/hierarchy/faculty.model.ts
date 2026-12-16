@@ -73,7 +73,10 @@ attachPreDeleteReferenceGuard(
     },
     {
       collection: 'checklist_slots',
-      buildFilter: (ids) => ({ facultyId: { $in: ids } }),
+      buildFilter: (ids) => ({
+        facultyId: { $in: ids },
+        currentVersionId: { $ne: null },
+      }),
     },
   ],
   'لا يمكن حذف الكلية لوجود برامج أو مستخدمين أو تسليمات مرتبطة بها؛ يرجى تعطيل الكلية بدلاً من الحذف.',

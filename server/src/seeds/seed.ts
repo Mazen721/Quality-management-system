@@ -483,7 +483,7 @@ export async function seedChecklistDemoData(
       countedInPercentage: true,
     }).sort({ sortOrder: 1 });
 
-    let statusBySlotId = new Map<string, ChecklistStatus>();
+    const statusBySlotId = new Map<string, ChecklistStatus>();
     if (code === 'ARTS') {
       for (const slot of slots) {
         if (slot.itemKey === CHECKLIST_ITEM_KEYS.PROGRAM) {

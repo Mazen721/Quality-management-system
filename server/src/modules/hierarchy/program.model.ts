@@ -70,7 +70,10 @@ attachPreDeleteReferenceGuard(
     },
     {
       collection: 'checklist_slots',
-      buildFilter: (ids) => ({ programId: { $in: ids } }),
+      buildFilter: (ids) => ({
+        programId: { $in: ids },
+        currentVersionId: { $ne: null },
+      }),
     },
   ],
   'لا يمكن حذف البرنامج الأكاديمي لوجود أحداث أو تسليمات مرتبطة به؛ يرجى تعطيل البرنامج بدلاً من الحذف.',

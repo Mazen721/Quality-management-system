@@ -206,6 +206,33 @@ export async function ensureAllChecklistSlots(): Promise<void> {
   }
 }
 
+/**
+ * Faculty/program hard-delete: empty auto-created slots must not block it,
+ * but a slot with an uploaded file is history and does. Throws 409 when
+ * filed slots exist; otherwise removes the empty slots.
+ */
+export async function prepareChecklistSlotsForDeletion(params: {
+  facultyId?: Types.ObjectId;
+  programId?: Types.ObjectId;
+}): Promise<void> {
+  const filter = params.facultyId
+    ? { facultyId: params.facultyId }
+    : { programId: params.programId };
+  const filed = await ChecklistSlotModel.countDocuments({
+    ...filter,
+    currentVersionId: { $ne: null },
+  });
+  if (filed > 0) {
+    throw new AppError({
+      statusCode: 409,
+      code: API_ERROR_CODES.ENTITY_HAS_HISTORY,
+      messageAr:
+        'لا يمكن الحذف لوجود ملفات مرفوعة في بنود ملف الكلية؛ يرجى التعطيل بدلاً من الحذف.',
+    });
+  }
+  await ChecklistSlotModel.deleteMany(filter);
+}
+
 export function computeChecklistCounts(
   slots: ReadonlyArray<{ status: string; countedInPercentage: boolean }>,
 ): ChecklistCountsDto {

@@ -202,14 +202,14 @@ describe('Phase 7 client verification: RTL DirectionProvider, 10-token StatusBad
     renderWithAppProviders(
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/reviews" element={<div>صفحة المراجعات</div>} />
+        <Route path="/" element={<div>صفحة الكليات</div>} />
       </Routes>,
       '/login',
     );
 
     const demoButton = await screen.findByText('د. طارق منصور');
     fireEvent.click(demoButton);
-    expect(await screen.findByText('صفحة المراجعات')).toBeTruthy();
+    expect(await screen.findByText('صفحة الكليات')).toBeTruthy();
 
     cleanup();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {

@@ -18,7 +18,10 @@ import { buildPaginationMeta, type PaginationMeta } from '../../utils/api-respon
 import { AppError } from '../../utils/app-error.js';
 import { escapeRegex } from '../../utils/regex.js';
 import { AuditService, toAuditActor } from '../audit/audit.service.js';
-import { ensureChecklistSlotsForFaculty } from '../checklist/checklist.service.js';
+import {
+  ensureChecklistSlotsForFaculty,
+  prepareChecklistSlotsForDeletion,
+} from '../checklist/checklist.service.js';
 import { EventsService } from '../events/events.service.js';
 import {
   FacultyModel,
@@ -221,6 +224,7 @@ export class HierarchyService {
     }
 
     const beforeDto = mapFacultyToDto(faculty);
+    await prepareChecklistSlotsForDeletion({ facultyId: faculty._id });
     await FacultyModel.findOneAndDelete({ _id: faculty._id });
 
     await AuditService.record({
@@ -388,6 +392,7 @@ export class HierarchyService {
     }
 
     const beforeDto = mapProgramToDto(program);
+    await prepareChecklistSlotsForDeletion({ programId: program._id });
     await ProgramModel.findOneAndDelete({ _id: program._id });
 
     await AuditService.record({
