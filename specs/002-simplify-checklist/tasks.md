@@ -13,8 +13,8 @@
 - [x] Client tests: navigation, faculty page rendering/statuses/percentage
 - [x] Typecheck + full suites sequentially (shared, server, client with API down)
 - [x] Live local run: centre + faculty flows exercised end-to-end
-- [ ] Screenshots desktop + mobile (home + faculty), visually checked
-- [ ] Local commits on 002-simplify-checklist; final report
+- [x] Screenshots desktop + mobile (home + faculty), visually checked
+- [x] Local commits on 002-simplify-checklist; final report
 
 ## Vercel readiness (steer 2026-12-16)
 - [x] Checklist flow independent of local disk + Socket.io (REST polling notifications)
@@ -22,4 +22,8 @@
 - [x] Signed direct-to-Cloudinary upload (intent + verify/complete + client path, docs + video)
 - [x] Backend serverless entry (server/api + vercel.json, cached Mongoose, no listen)
 - [x] DEPLOY.md (two Vercel projects, env names, Atlas, Cloudinary PDF setting, seed safety)
-- [ ] Full suites + typecheck/lint after Vercel changes; screenshots; final commits/report
+- [x] First deploy without Cloudinary: boots/demo work with no Cloudinary env,
+      ephemeral /tmp fallback, >4.5MB clear Arabic error, DEPLOY.md env split
+- [x] Full suites + typecheck/lint after Vercel changes; screenshots; final commits/report
+      (shared 37/37, server 62/62, client 43/43; client lint still fails only on
+      11 pre-existing errors in untouched old dashboards/submissions files)

@@ -76,6 +76,7 @@ describe('Vercel serverless entry', () => {
     process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-at-least-16-chars';
     process.env.CLIENT_URL = 'https://qms-frontend.example.vercel.app';
 
+    await mongoose.disconnect();
     const { default: app } = await import('../../api/index.js');
     expect(mongoose.connection.readyState).toBe(0);
 
