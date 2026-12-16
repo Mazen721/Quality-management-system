@@ -82,7 +82,7 @@ export function createApp(env: ServerEnv = loadEnv()): Express {
         res.status(404).json({ success: false });
         return;
       }
-      if (mongoose.connection.name !== 'mnu_quality') {
+      if (!['mnu_quality', 'Quality-manegment11'].includes(mongoose.connection.name)) {
         res.status(400).json({
           success: false,
           error: `Refusing to seed database "${mongoose.connection.name}"; expected mnu_quality.`,
