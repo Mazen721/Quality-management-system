@@ -1,6 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
 import cookieParser from 'cookie-parser';
-import mongoose from 'mongoose';
 import cors from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
@@ -70,34 +68,6 @@ export function createApp(env: ServerEnv = loadEnv()): Express {
   app.use('/api/reports', reportsRouter);
   app.use('/api/audit-logs', auditRouter);
   app.use('/api/checklist', checklistRouter);
-
-  // TEMPORARY one-shot demo seed endpoint (removed after seeding).
-  app.post('/api/internal/seed-demo', async (req, res, next) => {
-    try {
-      const expected = process.env.SEED_SECRET ?? '';
-      const provided = req.header('x-seed-secret') ?? '';
-      const a = Buffer.from(provided);
-      const b = Buffer.from(expected);
-      if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
-        res.status(404).json({ success: false });
-        return;
-      }
-      if (!['mnu_quality', 'Quality-manegment11'].includes(mongoose.connection.name)) {
-        res.status(400).json({
-          success: false,
-          error: `Refusing to seed database "${mongoose.connection.name}"; expected mnu_quality.`,
-        });
-        return;
-      }
-      const { seedInstitutionalData, seedChecklistDemoData } =
-        await import('./seeds/seed.js');
-      const institutional = await seedInstitutionalData();
-      const checklist = await seedChecklistDemoData();
-      sendSuccess(res, { ...institutional, filledSlots: checklist.filledSlots });
-    } catch (error) {
-      next(error);
-    }
-  });
 
   app.use(notFoundHandler);
   app.use(errorHandler);
