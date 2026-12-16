@@ -424,7 +424,14 @@ export async function seedChecklistDemoData(
       ? sampleMp4Buffer()
       : samplePdfBuffer(params.filename);
     const storageKey = `checklist/${slot._id.toHexString()}/v1-seed.${isVideo ? 'mp4' : 'pdf'}`;
-    const put = await storage.putBuffer(storageKey, buffer);
+    let put;
+    try {
+      put = await storage.putBuffer(storageKey, buffer);
+    } catch (error) {
+      // One rejected sample file must not abort the whole demo seed.
+      console.error(`[seed] Skipping ${params.filename}:`, error);
+      return;
+    }
     const version = await ChecklistFileVersionModel.create({
       slotId: slot._id,
       facultyId: slot.facultyId,
