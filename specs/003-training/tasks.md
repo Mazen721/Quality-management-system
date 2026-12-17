@@ -1,0 +1,11 @@
+# Tasks 003 — قسم التدريب
+- [x] T1 Shared training schemas/DTOs/labels (course, audience, scope, attachments, evaluation)
+- [x] T2 Server models + scoped service (centre/faculty/reviewer/admin rules)
+- [x] T3 Evaluation once-only + averages; draft/publish/unpublish; audit + notifications
+- [x] T4 Attachments via storage adapter + Cloudinary direct-upload (photo/report/analysis)
+- [x] T5 Light idempotent demo seed (4 courses)
+- [x] T6 Client list + create/edit form + course page (gallery, evaluation form, links)
+- [x] T7 Navigation: exactly two top items (الكليات/ملف كليتي + التدريب); bell keeps notifications
+- [x] T8 Tests: server scoping/permissions/evaluation/attachments/seed; client UI + navigation
+- [ ] T9 Full suites + typecheck + builds (sequential; client API down)
+- [ ] T10 Live local flow + screenshots desktop/mobile

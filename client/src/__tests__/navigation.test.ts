@@ -70,7 +70,24 @@ describe('navigation config', () => {
     ).toBe('ملف كليتي');
     expect(
       getMobileDockItems(USER_ROLES.CENTER_ADMIN).map((i) => i.mobileDockLabelAr),
-    ).toEqual(['الكليات', 'الإشعارات', 'حسابي']);
+    ).toEqual(['الكليات', 'التدريب', 'حسابي']);
+  });
+
+  it('003 training: exactly two top items beside faculties, none for system admin', () => {
+    expect(
+      getDesktopNavItems(USER_ROLES.CENTER_ADMIN).map((i) => i.labelAr),
+    ).toEqual(['الكليات', 'التدريب']);
+    expect(
+      getDesktopNavItems(USER_ROLES.REVIEWER).map((i) => i.labelAr),
+    ).toEqual(['الكليات', 'التدريب']);
+    expect(
+      getDesktopNavItems(USER_ROLES.FACULTY_UNIT_DIRECTOR).map(
+        (i) => i.labelAr,
+      ),
+    ).toEqual(['ملف كليتي', 'التدريب']);
+    expect(
+      getDesktopNavItems(USER_ROLES.SYSTEM_ADMIN).map((i) => i.to),
+    ).not.toContain('/training');
   });
 
   it('system admin keeps setup nav including audit', () => {

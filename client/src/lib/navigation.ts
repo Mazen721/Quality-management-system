@@ -1,8 +1,8 @@
 import {
-  Bell,
   Building2,
   GraduationCap,
   Home,
+  Presentation,
   ShieldCheck,
   User,
   Users,
@@ -20,9 +20,9 @@ export interface NavItem {
 }
 
 /**
- * 002-simplify-checklist: one path only — faculty → item → upload/view.
- * Centre/reviewer see the faculties list; a faculty manager lands directly
- * on their own faculty file. System Admin keeps the setup screens.
+ * 002-simplify-checklist + 003-training: exactly two top items for quality
+ * roles — «الكليات» (or «ملف كليتي») and «التدريب». Notifications live on
+ * the bell. System Admin keeps the setup screens and has no training role.
  */
 
 const SYSTEM_ADMIN_NAV: readonly NavItem[] = [
@@ -33,14 +33,22 @@ const SYSTEM_ADMIN_NAV: readonly NavItem[] = [
   { id: 'audit', labelAr: 'سجل التدقيق', mobileDockLabelAr: 'التدقيق', to: '/audit-logs', icon: ShieldCheck },
 ];
 
+const TRAINING_NAV_ITEM: NavItem = {
+  id: 'training',
+  labelAr: 'التدريب',
+  mobileDockLabelAr: 'التدريب',
+  to: '/training',
+  icon: Presentation,
+};
+
 const FACULTIES_NAV: readonly NavItem[] = [
   { id: 'faculties', labelAr: 'الكليات', mobileDockLabelAr: 'الكليات', to: '/', icon: Building2 },
-  { id: 'notifications', labelAr: 'الإشعارات', mobileDockLabelAr: 'الإشعارات', to: '/notifications', icon: Bell },
+  TRAINING_NAV_ITEM,
 ];
 
 const MY_FACULTY_NAV: readonly NavItem[] = [
   { id: 'my-faculty', labelAr: 'ملف كليتي', mobileDockLabelAr: 'كليتي', to: '/', icon: Building2 },
-  { id: 'notifications', labelAr: 'الإشعارات', mobileDockLabelAr: 'الإشعارات', to: '/notifications', icon: Bell },
+  TRAINING_NAV_ITEM,
 ];
 
 const ACCOUNT_DOCK_ITEM: NavItem = {

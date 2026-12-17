@@ -22,6 +22,9 @@ import {
   PublicOnlyRoute,
 } from '@/features/auth/ProtectedRoute';
 import { FacultiesHomePage } from '@/features/checklist/FacultiesHomePage';
+import { TrainingCourseFormPage } from '@/features/training/TrainingCourseFormPage';
+import { TrainingCoursePage } from '@/features/training/TrainingCoursePage';
+import { TrainingListPage } from '@/features/training/TrainingListPage';
 import { FacultyChecklistPage } from '@/features/checklist/FacultyChecklistPage';
 import { FacultiesPage } from '@/features/hierarchy/FacultiesPage';
 import { ProgramsPage } from '@/features/hierarchy/ProgramsPage';
@@ -415,6 +418,72 @@ export function AppRoutes() {
             ]}
           >
             <FacultyChecklistRoute />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/training"
+        element={
+          <ProtectedRoute
+            allowedRoles={[
+              USER_ROLES.CENTER_ADMIN,
+              USER_ROLES.FACULTY_UNIT_DIRECTOR,
+              USER_ROLES.REVIEWER,
+            ]}
+          >
+            <AuthenticatedShellFrame pageTitleAr="التدريب">
+              <TrainingListPage />
+            </AuthenticatedShellFrame>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/training/new"
+        element={
+          <ProtectedRoute
+            allowedRoles={[
+              USER_ROLES.CENTER_ADMIN,
+              USER_ROLES.FACULTY_UNIT_DIRECTOR,
+            ]}
+          >
+            <AuthenticatedShellFrame pageTitleAr="دورة جديدة">
+              <TrainingCourseFormPage />
+            </AuthenticatedShellFrame>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/training/:courseId"
+        element={
+          <ProtectedRoute
+            allowedRoles={[
+              USER_ROLES.CENTER_ADMIN,
+              USER_ROLES.FACULTY_UNIT_DIRECTOR,
+              USER_ROLES.REVIEWER,
+            ]}
+          >
+            <AuthenticatedShellFrame pageTitleAr="الدورة التدريبية">
+              <TrainingCoursePage />
+            </AuthenticatedShellFrame>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/training/:courseId/edit"
+        element={
+          <ProtectedRoute
+            allowedRoles={[
+              USER_ROLES.CENTER_ADMIN,
+              USER_ROLES.FACULTY_UNIT_DIRECTOR,
+            ]}
+          >
+            <AuthenticatedShellFrame pageTitleAr="تعديل الدورة">
+              <TrainingCourseFormPage />
+            </AuthenticatedShellFrame>
           </ProtectedRoute>
         }
       />
