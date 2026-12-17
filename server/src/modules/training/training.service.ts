@@ -778,6 +778,21 @@ const PHOTO_META: Record<
   webp: { format: 'WEBP', extension: 'webp', mimeType: 'image/webp' },
 };
 
+/** Browsers send UTF-8 filenames that busboy surfaces as latin1; restore Arabic. */
+function normalizeUploadedFilename(rawFilename: string): string {
+  const trimmed = rawFilename.trim();
+  if (!trimmed) return 'attachment';
+  const hasArabic = /[\u0600-\u06FF]/.test(trimmed);
+  const isLatin1Range = [...trimmed].every((ch) => ch.charCodeAt(0) <= 0xff);
+  if (!hasArabic && isLatin1Range) {
+    const decoded = Buffer.from(trimmed, 'latin1').toString('utf8');
+    if (!decoded.includes('\uFFFD') && /[\u0600-\u06FF]/.test(decoded)) {
+      return decoded.slice(0, 255);
+    }
+  }
+  return trimmed.slice(0, 255);
+}
+
 function declaredExtension(originalFilename: string): string {
   const match = /\.([a-z0-9]+)$/i.exec(originalFilename.trim());
   return match ? match[1].toLowerCase() : '';
@@ -910,7 +925,7 @@ async function registerAttachment(params: {
   const attachment = await TrainingAttachmentModel.create({
     courseId: params.course._id,
     kind: params.kind,
-    originalFilename: params.originalFilename,
+    originalFilename: normalizeUploadedFilename(params.originalFilename),
     fileFormat: params.validated.fileFormat,
     mimeType: params.validated.mimeType,
     byteSize: params.byteSize,
