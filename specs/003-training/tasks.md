@@ -7,5 +7,5 @@
 - [x] T6 Client list + create/edit form + course page (gallery, evaluation form, links)
 - [x] T7 Navigation: exactly two top items (الكليات/ملف كليتي + التدريب); bell keeps notifications
 - [x] T8 Tests: server scoping/permissions/evaluation/attachments/seed; client UI + navigation
-- [ ] T9 Full suites + typecheck + builds (sequential; client API down)
-- [ ] T10 Live local flow + screenshots desktop/mobile
+- [x] T9 Full suites + typecheck + builds (sequential; client API down)
+- [x] T10 Live local flow + screenshots desktop/mobile

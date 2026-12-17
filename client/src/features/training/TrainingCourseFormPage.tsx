@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight } from 'lucide-react';
@@ -48,7 +48,7 @@ export function TrainingCourseFormPage() {
   const [audience, setAudience] = useState<TrainingAudience>(
     TRAINING_AUDIENCES.ALL,
   );
-  const [scope, setScope] = useState<TrainingScope>(TRAINING_SCOPES.FACULTIES);
+  const [scope, setScope] = useState<TrainingScope>(TRAINING_SCOPES.UNIVERSITY);
   const [targetFacultyIds, setTargetFacultyIds] = useState<string[]>([]);
   const [externalFormUrl, setExternalFormUrl] = useState('');
   const [extraLinkUrl, setExtraLinkUrl] = useState('');
@@ -57,29 +57,37 @@ export function TrainingCourseFormPage() {
   const permissions = listQuery.data?.permissions;
   const targetableFaculties = permissions?.targetableFaculties ?? [];
 
-  useEffect(() => {
-    if (!isEdit && permissions && !permissions.canTargetUniversity) {
+  // One-time form initialisation when permissions/course arrive
+  // (render-phase state adjustment, no effect).
+  const [initialisedFor, setInitialisedFor] = useState<string | null>(null);
+  const initKey = isEdit
+    ? courseQuery.data
+      ? `edit:${courseQuery.data.id}`
+      : null
+    : permissions
+      ? `new:${permissions.canTargetUniversity ? 'centre' : 'faculty'}`
+      : null;
+  if (initKey && initKey !== initialisedFor) {
+    setInitialisedFor(initKey);
+    if (isEdit && courseQuery.data) {
+      const course = courseQuery.data;
+      setTitleAr(course.titleAr);
+      setDescriptionAr(course.descriptionAr ?? '');
+      setLecturerNameAr(course.lecturerNameAr);
+      setPlaceAr(course.placeAr ?? '');
+      setStartsAt(toDateTimeLocalValue(course.startsAt));
+      setAudience(course.audience);
+      setScope(course.scope);
+      setTargetFacultyIds(course.targetFaculties.map((f) => f.facultyId));
+      setExternalFormUrl(course.externalFormUrl ?? '');
+      setExtraLinkUrl(course.extraLinkUrl ?? '');
+    } else if (permissions && !permissions.canTargetUniversity) {
       setScope(TRAINING_SCOPES.FACULTIES);
       setTargetFacultyIds(
         permissions.targetableFaculties.map((f) => f.facultyId),
       );
     }
-  }, [isEdit, permissions]);
-
-  useEffect(() => {
-    const course = courseQuery.data;
-    if (!course) return;
-    setTitleAr(course.titleAr);
-    setDescriptionAr(course.descriptionAr ?? '');
-    setLecturerNameAr(course.lecturerNameAr);
-    setPlaceAr(course.placeAr ?? '');
-    setStartsAt(toDateTimeLocalValue(course.startsAt));
-    setAudience(course.audience);
-    setScope(course.scope);
-    setTargetFacultyIds(course.targetFaculties.map((f) => f.facultyId));
-    setExternalFormUrl(course.externalFormUrl ?? '');
-    setExtraLinkUrl(course.extraLinkUrl ?? '');
-  }, [courseQuery.data]);
+  }
 
   const saveMutation = useMutation({
     mutationFn: async (status: TrainingCourseStatus) => {

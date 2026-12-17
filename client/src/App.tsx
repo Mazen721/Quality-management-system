@@ -3,7 +3,6 @@ import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-rou
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
-  Bell,
   Building2,
   CheckCircle2,
   GraduationCap,

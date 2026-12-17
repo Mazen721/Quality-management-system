@@ -14,7 +14,6 @@ import {
   USER_ROLES,
   type CreateTrainingCourseInput,
   type CreateTrainingEvaluationInput,
-  type TrainingAttachmentDto,
   type TrainingAttachmentFormat,
   type TrainingAttachmentKind,
   type TrainingCourseDto,
