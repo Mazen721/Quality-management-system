@@ -1,4 +1,6 @@
+import { timingSafeEqual } from 'node:crypto';
 import cookieParser from 'cookie-parser';
+import mongoose from 'mongoose';
 import cors from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
@@ -70,6 +72,32 @@ export function createApp(env: ServerEnv = loadEnv()): Express {
   app.use('/api/audit-logs', auditRouter);
   app.use('/api/checklist', checklistRouter);
   app.use('/api/training', trainingRouter);
+
+  // TEMPORARY one-shot training demo seed endpoint (removed after seeding).
+  app.post('/api/internal/seed-training', async (req, res, next) => {
+    try {
+      const expected = process.env.SEED_SECRET ?? '';
+      const provided = req.header('x-seed-secret') ?? '';
+      const a = Buffer.from(provided);
+      const b = Buffer.from(expected);
+      if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
+        res.status(404).json({ success: false });
+        return;
+      }
+      if (mongoose.connection.name !== 'Quality-manegment11') {
+        res.status(400).json({
+          success: false,
+          error: `Refusing to seed database "${mongoose.connection.name}"; expected Quality-manegment11.`,
+        });
+        return;
+      }
+      const { seedTrainingDemoData } = await import('./seeds/seed.js');
+      const training = await seedTrainingDemoData();
+      sendSuccess(res, { createdCourses: training.createdCourses });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   app.use(notFoundHandler);
   app.use(errorHandler);
