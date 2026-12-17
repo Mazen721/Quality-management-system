@@ -246,6 +246,7 @@ export const POLYMORPHIC_ENTITY_LABELS_AR: Record<
   [POLYMORPHIC_ENTITY_TYPES.FIELD_VISIT]: 'زيارة ميدانية',
   [POLYMORPHIC_ENTITY_TYPES.ACCREDITATION_REPORT]: 'تقرير اعتماد',
   [POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT]: 'بند في ملف الكلية',
+  [POLYMORPHIC_ENTITY_TYPES.TRAINING_COURSE]: 'دورة تدريبية',
 };
 
 export const NOTIFICATION_TYPE_LABELS_AR: Record<NotificationType, string> = {
@@ -257,6 +258,7 @@ export const NOTIFICATION_TYPE_LABELS_AR: Record<NotificationType, string> = {
   [NOTIFICATION_TYPES.FINAL_APPROVED]: 'اعتماد نهائي',
   [NOTIFICATION_TYPES.EVENT_CLOSURE_CHANGED]: 'تغيير حالة إغلاق الحدث',
   [NOTIFICATION_TYPES.REVIEWER_DEACTIVATED_ALERT]: 'تنبيه إعادة توجيه مراجع',
+  [NOTIFICATION_TYPES.TRAINING_COURSE_PUBLISHED]: 'إعلان دورة تدريبية',
 };
 
 export const EVENT_VISIBILITY_LABELS_AR = {

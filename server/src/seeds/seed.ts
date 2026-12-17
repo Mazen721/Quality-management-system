@@ -3,6 +3,9 @@ import bcrypt from 'bcryptjs';
 import {
   CHECKLIST_ITEM_KEYS,
   CHECKLIST_STATUSES,
+  TRAINING_AUDIENCES,
+  TRAINING_COURSE_STATUSES,
+  TRAINING_SCOPES,
   USER_JOB_TITLES_AR,
   USER_ROLES,
   type ChecklistStatus,
@@ -20,6 +23,9 @@ import {
 import { FacultyModel } from '../modules/hierarchy/faculty.model.js';
 import { ProgramModel } from '../modules/hierarchy/program.model.js';
 import { UserModel } from '../modules/users/user.model.js';
+import { TrainingAttachmentModel } from '../modules/training/training-attachment.model.js';
+import { TrainingCourseModel } from '../modules/training/training-course.model.js';
+import { TrainingEvaluationModel } from '../modules/training/training-evaluation.model.js';
 import { getStorageProvider } from '../providers/storage/storage.provider.js';
 
 const DEFAULT_SEED_PASSWORD = 'QmsPass123!';
@@ -567,19 +573,234 @@ export async function seedChecklistDemoData(
   return { filledSlots };
 }
 
+/**
+ * 003-training light demo data: 4 courses only (university upcoming, one
+ * faculty past with photos/report/evaluations, one multi-faculty, one
+ * draft). Idempotent by title; re-running never duplicates or overwrites.
+ */
+function samplePngBuffer(): Buffer {
+  // 1x1 transparent PNG.
+  return Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+    'base64',
+  );
+}
+
+export async function seedTrainingDemoData(): Promise<{
+  createdCourses: number;
+}> {
+  const centre = await UserModel.findOne({
+    email: 'center.director@mnu.edu.eg',
+  }).orFail();
+  const deputy = await UserModel.findOne({
+    email: 'center.deputy@mnu.edu.eg',
+  }).orFail();
+  const artsManager = await UserModel.findOne({
+    email: 'arts.quality@mnu.edu.eg',
+  });
+  const engManager = await UserModel.findOne({
+    email: 'eng.quality@mnu.edu.eg',
+  }).orFail();
+  const medManager = await UserModel.findOne({
+    email: 'med.quality@mnu.edu.eg',
+  }).orFail();
+  const facultyByCode = new Map<string, InstanceType<typeof FacultyModel>>();
+  for (const code of ['ARTS', 'ENG', 'MED', 'DENT', 'PHARM']) {
+    const faculty = await FacultyModel.findOne({ code });
+    if (faculty) facultyByCode.set(code, faculty);
+  }
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  let createdCourses = 0;
+
+  const upsertCourse = async (def: {
+    titleAr: string;
+    descriptionAr: string;
+    lecturerNameAr: string;
+    placeAr: string;
+    startsAt: Date;
+    audience: (typeof TRAINING_AUDIENCES)[keyof typeof TRAINING_AUDIENCES];
+    scope: (typeof TRAINING_SCOPES)[keyof typeof TRAINING_SCOPES];
+    targetCodes: string[];
+    status: (typeof TRAINING_COURSE_STATUSES)[keyof typeof TRAINING_COURSE_STATUSES];
+    createdById: typeof centre._id;
+    externalFormUrl?: string;
+  }) => {
+    const existing = await TrainingCourseModel.findOne({
+      titleAr: def.titleAr,
+    });
+    if (existing) return existing;
+    createdCourses += 1;
+    return TrainingCourseModel.create({
+      titleAr: def.titleAr,
+      descriptionAr: def.descriptionAr,
+      lecturerNameAr: def.lecturerNameAr,
+      placeAr: def.placeAr,
+      startsAt: def.startsAt,
+      audience: def.audience,
+      scope: def.scope,
+      targetFacultyIds: def.targetCodes.flatMap((code) => {
+        const faculty = facultyByCode.get(code);
+        return faculty ? [faculty._id] : [];
+      }),
+      status: def.status,
+      externalFormUrl: def.externalFormUrl ?? null,
+      extraLinkUrl: null,
+      createdById: def.createdById,
+      publishedAt:
+        def.status === TRAINING_COURSE_STATUSES.PUBLISHED
+          ? new Date(def.startsAt.getTime() - 7 * day)
+          : null,
+    });
+  };
+
+  await upsertCourse({
+    titleAr: 'دورة معايير الاعتماد الأكاديمي وضمان الجودة',
+    descriptionAr:
+      'دورة على مستوى الجامعة لشرح معايير الاعتماد ومتطلبات ملف كل كلية، موجهة لوحدات الجودة بالكليات.',
+    lecturerNameAr: 'أ.د. سلوى عبد الرحمن حسن',
+    placeAr: 'قاعة المؤتمرات الرئيسية',
+    startsAt: new Date(now + 10 * day),
+    audience: TRAINING_AUDIENCES.FACULTY_MEMBERS,
+    scope: TRAINING_SCOPES.UNIVERSITY,
+    targetCodes: [],
+    status: TRAINING_COURSE_STATUSES.PUBLISHED,
+    createdById: centre._id,
+  });
+
+  const pastCourse = artsManager
+    ? await upsertCourse({
+        titleAr: 'ورشة إعداد الدراسة الذاتية للكلية',
+        descriptionAr:
+          'ورشة عملية لمديري وحدات الجودة عن خطوات إعداد الدراسة الذاتية وفهرس الوثائق الداعمة.',
+        lecturerNameAr: 'د. سامح عبد العزيز النجار',
+        placeAr: 'قاعة التدريب بكلية الآداب',
+        startsAt: new Date(now - 14 * day),
+        audience: TRAINING_AUDIENCES.ADMINISTRATIVE_STAFF,
+        scope: TRAINING_SCOPES.FACULTIES,
+        targetCodes: ['ARTS'],
+        status: TRAINING_COURSE_STATUSES.PUBLISHED,
+        createdById: artsManager._id,
+        externalFormUrl: 'https://forms.gle/example-training-evaluation',
+      })
+    : null;
+
+  await upsertCourse({
+    titleAr: 'دورة السلامة والإخلاء في الكليات الطبية',
+    descriptionAr:
+      'دورة مشتركة لكليات الطب وطب الأسنان والصيدلة عن خطط الإخلاء وتجربة الإخلاء السنوية.',
+    lecturerNameAr: 'د. أحمد فؤاد الشناوي',
+    placeAr: 'المدرج الرئيسي بكلية الطب',
+    startsAt: new Date(now + 21 * day),
+    audience: TRAINING_AUDIENCES.ALL,
+    scope: TRAINING_SCOPES.FACULTIES,
+    targetCodes: ['MED', 'DENT', 'PHARM'],
+    status: TRAINING_COURSE_STATUSES.PUBLISHED,
+    createdById: centre._id,
+  });
+
+  await upsertCourse({
+    titleAr: 'مسودة: دورة مهارات التدريس الجامعي',
+    descriptionAr: 'مسودة قيد الإعداد من كلية الهندسة، لسه ما اتنشرتش.',
+    lecturerNameAr: 'د. مروة سامي الدسوقي',
+    placeAr: 'قاعة التدريب بكلية الهندسة',
+    startsAt: new Date(now + 30 * day),
+    audience: TRAINING_AUDIENCES.FACULTY_MEMBERS,
+    scope: TRAINING_SCOPES.FACULTIES,
+    targetCodes: ['ENG'],
+    status: TRAINING_COURSE_STATUSES.DRAFT,
+    createdById: engManager._id,
+  });
+
+  if (pastCourse && artsManager) {
+    const storage = getStorageProvider();
+    const seedAttachment = async (params: {
+      kind: 'PHOTO' | 'REPORT' | 'ANALYSIS_REPORT';
+      filename: string;
+      buffer: Buffer;
+      fileFormat: 'PNG' | 'PDF';
+      mimeType: string;
+    }) => {
+      const exists = await TrainingAttachmentModel.exists({
+        courseId: pastCourse._id,
+        originalFilename: params.filename,
+      });
+      if (exists) return;
+      const ext = params.fileFormat.toLowerCase();
+      const logicalKey = `training/${pastCourse._id.toHexString()}/seed-${params.kind.toLowerCase()}.${ext}`;
+      let put;
+      try {
+        put = await storage.putBuffer(logicalKey, params.buffer);
+      } catch (error) {
+        console.error(`[seed] Skipping ${params.filename}:`, error);
+        return;
+      }
+      await TrainingAttachmentModel.create({
+        courseId: pastCourse._id,
+        kind: params.kind,
+        originalFilename: params.filename,
+        fileFormat: params.fileFormat,
+        mimeType: params.mimeType,
+        byteSize: put.byteSize,
+        sha256Checksum: put.sha256Checksum,
+        storageProvider: storage.providerName,
+        storageKey: put.storageKey ?? logicalKey,
+        uploadedById: artsManager._id,
+      });
+    };
+    await seedAttachment({
+      kind: 'PHOTO',
+      filename: 'صورة-من-ورشة-الدراسة-الذاتية.png',
+      buffer: samplePngBuffer(),
+      fileFormat: 'PNG',
+      mimeType: 'image/png',
+    });
+    await seedAttachment({
+      kind: 'REPORT',
+      filename: 'تقرير-ورشة-الدراسة-الذاتية.pdf',
+      buffer: samplePdfBuffer('تقرير ورشة الدراسة الذاتية'),
+      fileFormat: 'PDF',
+      mimeType: 'application/pdf',
+    });
+    await seedAttachment({
+      kind: 'ANALYSIS_REPORT',
+      filename: 'تحليل-نتائج-تقييم-الورشة.pdf',
+      buffer: samplePdfBuffer('تحليل نتائج تقييم الورشة'),
+      fileFormat: 'PDF',
+      mimeType: 'application/pdf',
+    });
+
+    const seedEvaluations = [
+      { evaluatorId: centre._id, overallRating: 5, lecturerRating: 5, contentRating: 4, organizationRating: 5, benefitRating: 5, notesAr: 'ورشة منظمة ومفيدة لوحدات الجودة.' },
+      { evaluatorId: deputy._id, overallRating: 4, lecturerRating: 4, contentRating: 4, organizationRating: 4, benefitRating: 4, notesAr: null },
+      { evaluatorId: medManager._id, overallRating: 5, lecturerRating: 4, contentRating: 5, organizationRating: 4, benefitRating: 5, notesAr: null },
+    ];
+    for (const evaluation of seedEvaluations) {
+      await TrainingEvaluationModel.updateOne(
+        { courseId: pastCourse._id, evaluatorId: evaluation.evaluatorId },
+        { $setOnInsert: { courseId: pastCourse._id, ...evaluation } },
+        { upsert: true },
+      );
+    }
+  }
+
+  return { createdCourses };
+}
+
 async function runCliSeed(): Promise<void> {
   const env = loadEnv();
   await connectDatabase(env.MONGODB_URI);
   try {
     await seedInstitutionalData();
     const checklist = await seedChecklistDemoData();
+    const training = await seedTrainingDemoData();
     const [facultiesCount, programsCount, usersCount] = await Promise.all([
       FacultyModel.countDocuments(),
       ProgramModel.countDocuments(),
       UserModel.countDocuments(),
     ]);
     console.info(
-      `[seed] Institutional data ready: ${facultiesCount} faculties, ${programsCount} programs, ${usersCount} users. Checklist demo slots filled: ${checklist.filledSlots}.`,
+      `[seed] Institutional data ready: ${facultiesCount} faculties, ${programsCount} programs, ${usersCount} users. Checklist demo slots filled: ${checklist.filledSlots}. Training demo courses created: ${training.createdCourses}.`,
     );
   } finally {
     await disconnectDatabase();

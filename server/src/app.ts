@@ -18,6 +18,7 @@ import {
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
 import { reportsRouter } from './modules/reports/reports.routes.js';
 import { submissionsRouter } from './modules/submissions/submissions.routes.js';
+import { trainingRouter } from './modules/training/training.routes.js';
 import { usersRouter } from './modules/users/users.routes.js';
 import { sendSuccess } from './utils/api-response.js';
 
@@ -68,6 +69,7 @@ export function createApp(env: ServerEnv = loadEnv()): Express {
   app.use('/api/reports', reportsRouter);
   app.use('/api/audit-logs', auditRouter);
   app.use('/api/checklist', checklistRouter);
+  app.use('/api/training', trainingRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

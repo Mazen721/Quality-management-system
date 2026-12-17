@@ -770,4 +770,44 @@ export class NotificationsService {
       actionPath: `/faculties/${params.facultyId.toHexString()}`,
     });
   }
+
+  // ---- 003-training notifications ----
+
+  static async notifyTrainingCoursePublished(params: {
+    courseId: Types.ObjectId;
+    titleAr: string;
+    /** Null = university-wide (every faculty manager). */
+    targetFacultyIds: Types.ObjectId[] | null;
+    creatorId: string;
+    creatorIsCentre: boolean;
+  }): Promise<void> {
+    const directors = deduplicateRecipients(
+      params.targetFacultyIds === null
+        ? await UserModel.find({
+            role: USER_ROLES.FACULTY_UNIT_DIRECTOR,
+            isActive: true,
+          })
+            .select('_id email fullNameAr role')
+            .lean<RecipientUser[]>()
+        : await findActiveFacultyDirectors(params.targetFacultyIds),
+      params.creatorId,
+    );
+    const centreAdmins = params.creatorIsCentre
+      ? []
+      : deduplicateRecipients(
+          await findActiveCenterAdmins(),
+          params.creatorId,
+        );
+    await dispatchNotifications({
+      recipients: [...directors, ...centreAdmins],
+      type: NOTIFICATION_TYPES.TRAINING_COURSE_PUBLISHED,
+      titleAr: 'دورة تدريبية جديدة',
+      bodyAr: `اتنشرت دورة تدريبية جديدة بعنوان «${params.titleAr}»؛ افتح قسم التدريب عشان تشوف التفاصيل.`,
+      entityType: POLYMORPHIC_ENTITY_TYPES.TRAINING_COURSE,
+      entityId: params.courseId,
+      eventId: null,
+      submissionId: null,
+      actionPath: `/training/${params.courseId.toHexString()}`,
+    });
+  }
 }
