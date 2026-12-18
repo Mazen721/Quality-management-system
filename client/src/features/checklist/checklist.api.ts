@@ -27,12 +27,22 @@ export async function fetchChecklistFacultyPage(
   return res.data;
 }
 
+function normalizeNoteAr(noteAr?: string | null): string | undefined {
+  const trimmed = noteAr?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
 async function uploadChecklistFileMultipart(
   slotId: string,
   file: File,
+  noteAr?: string,
 ): Promise<ChecklistSlotDto> {
   const form = new FormData();
   form.append('file', file);
+  const normalizedNote = normalizeNoteAr(noteAr);
+  if (normalizedNote) {
+    form.append('noteAr', normalizedNote);
+  }
   const res = await apiRequest<ChecklistSlotDto>(
     `/checklist/slots/${slotId}/upload`,
     { method: 'POST', body: form },
@@ -52,14 +62,20 @@ async function uploadChecklistFileMultipart(
 export async function uploadChecklistFile(
   slotId: string,
   file: File,
+  noteAr?: string,
 ): Promise<ChecklistSlotDto> {
+  const normalizedNote = normalizeNoteAr(noteAr);
   let intent: ChecklistDirectUploadIntentDto;
   try {
     const res = await apiRequest<ChecklistDirectUploadIntentDto>(
       `/checklist/slots/${slotId}/direct-upload-intent`,
       {
         method: 'POST',
-        body: { originalFilename: file.name, byteSize: file.size },
+        body: {
+          originalFilename: file.name,
+          byteSize: file.size,
+          ...(normalizedNote ? { noteAr: normalizedNote } : {}),
+        },
       },
     );
     intent = res.data;
@@ -76,7 +92,7 @@ export async function uploadChecklistFile(
             'الملف أكبر من 4.5 ميجابايت، وCloudinary لسه مش مضبوط على السيرفر، فالرفع مش هيعدي دلوقتي. جرّب ملف أصغر، أو استنى لحد ما مفاتيح Cloudinary تتضاف.',
         });
       }
-      return uploadChecklistFileMultipart(slotId, file);
+      return uploadChecklistFileMultipart(slotId, file, normalizedNote);
     }
     throw err;
   }
@@ -118,6 +134,7 @@ export async function uploadChecklistFile(
         storageKey: intent.storageKey,
         originalFilename: file.name,
         byteSize: file.size,
+        ...(normalizedNote ? { noteAr: normalizedNote } : {}),
       },
     },
   );
@@ -126,10 +143,14 @@ export async function uploadChecklistFile(
 
 export async function approveChecklistSlot(
   slotId: string,
+  expectedVersionId?: string,
 ): Promise<ChecklistSlotDto> {
   const res = await apiRequest<ChecklistSlotDto>(
     `/checklist/slots/${slotId}/approve`,
-    { method: 'POST', body: {} },
+    {
+      method: 'POST',
+      body: expectedVersionId ? { expectedVersionId } : {},
+    },
   );
   return res.data;
 }
@@ -137,10 +158,14 @@ export async function approveChecklistSlot(
 export async function requestChecklistModification(
   slotId: string,
   noteAr: string,
+  expectedVersionId?: string,
 ): Promise<ChecklistSlotDto> {
   const res = await apiRequest<ChecklistSlotDto>(
     `/checklist/slots/${slotId}/request-modification`,
-    { method: 'POST', body: { noteAr } },
+    {
+      method: 'POST',
+      body: expectedVersionId ? { noteAr, expectedVersionId } : { noteAr },
+    },
   );
   return res.data;
 }
@@ -154,14 +179,12 @@ export async function fetchChecklistVersions(
   return res.data;
 }
 
-export async function openChecklistFile(slotId: string): Promise<void> {
+async function openChecklistAsset(basePath: string): Promise<void> {
   // Cloudinary files open via a short-lived signed URL (no bytes through
   // the API function, videos stream from Cloudinary). Local files fall
   // back to the authenticated blob download.
   try {
-    const res = await apiRequest<ChecklistFileUrlDto>(
-      `/checklist/slots/${slotId}/file-url`,
-    );
+    const res = await apiRequest<ChecklistFileUrlDto>(`${basePath}/file-url`);
     if (res.data.url) {
       window.open(res.data.url, '_blank', 'noopener');
       return;
@@ -169,8 +192,21 @@ export async function openChecklistFile(slotId: string): Promise<void> {
   } catch {
     // Fall through to the blob path, which surfaces its own Arabic error.
   }
-  const blob = await apiFetchBlob(`/checklist/slots/${slotId}/file`);
+  const blob = await apiFetchBlob(`${basePath}/file`);
   const url = URL.createObjectURL(blob);
   window.open(url, '_blank', 'noopener');
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function openChecklistFile(slotId: string): Promise<void> {
+  await openChecklistAsset(`/checklist/slots/${slotId}`);
+}
+
+export async function openChecklistVersionFile(
+  slotId: string,
+  versionNumber: number,
+): Promise<void> {
+  await openChecklistAsset(
+    `/checklist/slots/${slotId}/versions/${versionNumber}`,
+  );
 }

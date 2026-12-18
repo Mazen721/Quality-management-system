@@ -11,6 +11,16 @@ export interface FetchNotificationsParams {
   unreadOnly?: boolean;
 }
 
+export interface UnreadNotificationsCountDto {
+  unreadCount: number;
+}
+
+export function fetchUnreadNotificationsCount(): Promise<
+  ApiSuccessResponse<UnreadNotificationsCountDto>
+> {
+  return apiRequest<UnreadNotificationsCountDto>('/notifications/unread-count');
+}
+
 export function fetchNotifications(
   params: FetchNotificationsParams = {},
 ): Promise<ApiSuccessResponse<NotificationsListDto>> {

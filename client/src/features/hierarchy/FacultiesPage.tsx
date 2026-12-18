@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { Building2, Pencil, Plus, Power, Search, Trash2 } from 'lucide-react';
 import type {
   CreateFacultyInput,
@@ -14,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/form-fields';
 import { Input } from '@/components/ui/input';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { ConfirmActionModal, FacultyFormModal } from './HierarchyModals';
 
 export function FacultiesPage() {
@@ -28,15 +34,22 @@ export function FacultiesPage() {
   } | null>(null);
   const [confirmErrorAr, setConfirmErrorAr] = useState<string | null>(null);
 
+  const debouncedSearch = useDebouncedValue(search);
+  const debouncedStatusFilter = useDebouncedValue(statusFilter);
+
   const facultiesQuery = useQuery({
-    queryKey: ['faculties', search, statusFilter],
+    queryKey: ['faculties', debouncedSearch, debouncedStatusFilter],
     queryFn: async () => {
       const params = new URLSearchParams({ limit: '100' });
-      if (search.trim()) params.set('search', search.trim());
-      if (statusFilter !== 'all') params.set('isActive', statusFilter);
+      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
+      if (debouncedStatusFilter !== 'all') {
+        params.set('isActive', debouncedStatusFilter);
+      }
       const res = await apiRequest<FacultyDto[]>(`/faculties?${params.toString()}`);
       return res.data;
     },
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
   });
 
   const invalidate = () =>

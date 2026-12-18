@@ -15,6 +15,7 @@ import {
   type FacultyDto,
 } from '@qms/shared';
 import { AuthProvider } from '@/features/auth/AuthContext';
+import { useAuth } from '@/features/auth/useAuth';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { UserFormModal } from '@/features/users/UserFormModal';
 
@@ -33,6 +34,15 @@ function renderWithProviders(ui: React.ReactElement) {
   );
 }
 
+function BootProbe() {
+  const { isBootstrapping, user } = useAuth();
+  return (
+    <div data-testid="boot-state">
+      {isBootstrapping ? 'loading' : user ? 'user' : 'guest'}
+    </div>
+  );
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -42,10 +52,31 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
 describe('Phase 2 Auth & User UI behavior', () => {
+  it('skips the refresh round trip when no session marker exists', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(
+        {
+          success: false,
+          error: {
+            code: API_ERROR_CODES.UNAUTHENTICATED,
+            messageAr: 'غير مصرح',
+          },
+        },
+        401,
+      ),
+    );
+
+    renderWithProviders(<BootProbe />);
+
+    expect(screen.getByTestId('boot-state').textContent).toBe('guest');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('shows showcase demo accounts when GET /api/auth/demo-accounts succeeds and hides them on 404', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();

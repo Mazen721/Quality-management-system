@@ -4,17 +4,19 @@ import {
   type TrainingCourseListItemDto,
 } from '@qms/shared';
 
+const TRAINING_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('ar-EG', {
+  weekday: 'long',
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
 export function formatTrainingDateTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('ar-EG', {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(date);
+  return TRAINING_DATE_TIME_FORMATTER.format(date);
 }
 
 export function formatFileSize(byteSize: number): string {

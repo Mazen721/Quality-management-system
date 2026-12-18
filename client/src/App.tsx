@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -10,29 +10,76 @@ import {
   Users,
 } from 'lucide-react';
 import { USER_ROLES } from '@qms/shared';
+import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { AuditLogsPage } from '@/features/audit/AuditLogsPage';
 import { AuthProvider } from '@/features/auth/AuthContext';
 import { useAuth } from '@/features/auth/useAuth';
 import { ChangePasswordModal } from '@/features/auth/ChangePasswordModal';
-import { LoginPage } from '@/features/auth/LoginPage';
 import {
   ProtectedRoute,
   PublicOnlyRoute,
 } from '@/features/auth/ProtectedRoute';
-import { FacultiesHomePage } from '@/features/checklist/FacultiesHomePage';
-import { TrainingCourseFormPage } from '@/features/training/TrainingCourseFormPage';
-import { TrainingCoursePage } from '@/features/training/TrainingCoursePage';
-import { TrainingListPage } from '@/features/training/TrainingListPage';
-import { FacultyChecklistPage } from '@/features/checklist/FacultyChecklistPage';
-import { FacultiesPage } from '@/features/hierarchy/FacultiesPage';
-import { ProgramsPage } from '@/features/hierarchy/ProgramsPage';
 import { NotificationBellPopover } from '@/features/notifications/NotificationBellPopover';
-import { NotificationsPage } from '@/features/notifications/NotificationsPage';
-import { UsersPage } from '@/features/users/UsersPage';
+import { NotificationBellProvider } from '@/features/notifications/NotificationBellProvider';
 import { AppShell } from '@/layouts/AppShell';
 import { apiRequest } from '@/lib/api-client';
 import { formatArabicDateTime } from '@/features/events/event-formatters';
+
+const AuditLogsPage = lazy(() =>
+  import('@/features/audit/AuditLogsPage').then((module) => ({
+    default: module.AuditLogsPage,
+  })),
+);
+const LoginPage = lazy(() =>
+  import('@/features/auth/LoginPage').then((module) => ({
+    default: module.LoginPage,
+  })),
+);
+const FacultiesHomePage = lazy(() =>
+  import('@/features/checklist/FacultiesHomePage').then((module) => ({
+    default: module.FacultiesHomePage,
+  })),
+);
+const FacultyChecklistPage = lazy(() =>
+  import('@/features/checklist/FacultyChecklistPage').then((module) => ({
+    default: module.FacultyChecklistPage,
+  })),
+);
+const TrainingCourseFormPage = lazy(() =>
+  import('@/features/training/TrainingCourseFormPage').then((module) => ({
+    default: module.TrainingCourseFormPage,
+  })),
+);
+const TrainingCoursePage = lazy(() =>
+  import('@/features/training/TrainingCoursePage').then((module) => ({
+    default: module.TrainingCoursePage,
+  })),
+);
+const TrainingListPage = lazy(() =>
+  import('@/features/training/TrainingListPage').then((module) => ({
+    default: module.TrainingListPage,
+  })),
+);
+const FacultiesPage = lazy(() =>
+  import('@/features/hierarchy/FacultiesPage').then((module) => ({
+    default: module.FacultiesPage,
+  })),
+);
+const ProgramsPage = lazy(() =>
+  import('@/features/hierarchy/ProgramsPage').then((module) => ({
+    default: module.ProgramsPage,
+  })),
+);
+const NotificationsPage = lazy(() =>
+  import('@/features/notifications/NotificationsPage').then((module) => ({
+    default: module.NotificationsPage,
+  })),
+);
+const UsersPage = lazy(() =>
+  import('@/features/users/UsersPage').then((module) => ({
+    default: module.UsersPage,
+  })),
+);
 
 function AuthenticatedShellFrame({
   pageTitleAr,
@@ -51,25 +98,27 @@ function AuthenticatedShellFrame({
 
   return (
     <>
-      <AppShell
-        pageTitleAr={pageTitleAr}
-        user={{
-          fullNameAr: user.fullNameAr,
-          role: user.role,
-          jobTitleAr: user.jobTitleAr,
-          facultyNameAr: user.faculty?.nameAr ?? null,
-        }}
-        renderNotificationTrigger={(compact) => (
-          <NotificationBellPopover compact={compact} />
-        )}
-        onOpenNotifications={() => navigate('/notifications')}
-        onChangePassword={() => setChangePasswordOpen(true)}
-        onLogout={() => {
-          void logout().then(() => navigate('/login', { replace: true }));
-        }}
-      >
-        {children}
-      </AppShell>
+      <NotificationBellProvider>
+        <AppShell
+          pageTitleAr={pageTitleAr}
+          user={{
+            fullNameAr: user.fullNameAr,
+            role: user.role,
+            jobTitleAr: user.jobTitleAr,
+            facultyNameAr: user.faculty?.nameAr ?? null,
+          }}
+          renderNotificationTrigger={(compact) => (
+            <NotificationBellPopover compact={compact} />
+          )}
+          onOpenNotifications={() => navigate('/notifications')}
+          onChangePassword={() => setChangePasswordOpen(true)}
+          onLogout={() => {
+            void logout().then(() => navigate('/login', { replace: true }));
+          }}
+        >
+          {children}
+        </AppShell>
+      </NotificationBellProvider>
 
       <ChangePasswordModal
         open={changePasswordOpen}
@@ -101,16 +150,23 @@ function SystemAdminHomeCard() {
           apiRequest<AdminOverviewUser[]>('/users?page=1&limit=100'),
           apiRequest<AdminOverviewAuditEntry[]>('/audit-logs?page=1&limit=5'),
         ]);
+      const facultiesCount =
+        facultiesRes.meta?.total ?? facultiesRes.data.length;
+      const programsCount = programsRes.meta?.total ?? programsRes.data.length;
+      const usersCount = usersRes.meta?.total ?? usersRes.data.length;
       return {
-        facultiesCount: facultiesRes.data.length,
-        programsCount: programsRes.data.length,
+        facultiesCount,
+        programsCount,
+        usersCount,
         users: usersRes.data,
         recentActivity: auditRes.data,
       };
     },
+    refetchOnWindowFocus: false,
   });
 
   const overview = overviewQuery.data;
+  const overviewLoading = overviewQuery.isPending;
   const users = overview?.users ?? [];
   const reviewersCount = users.filter((u) => u.role === 'REVIEWER').length;
   const activeReviewersCount = users.filter(
@@ -139,7 +195,7 @@ function SystemAdminHomeCard() {
       to: '/users',
       titleAr: 'المستخدمون والصلاحيات',
       descriptionAr: overview
-        ? `مسجّل دلوقتي ${users.length} حساب (${reviewersCount} مراجع) — إدارة الحسابات وإعادة تعيين كلمات المرور.`
+        ? `مسجّل دلوقتي ${overview.usersCount ?? users.length} حساب (${reviewersCount} مراجع) — إدارة الحسابات وإعادة تعيين كلمات المرور.`
         : 'إدارة حسابات الكوادر المؤسسية وإعادة تعيين كلمات المرور.',
       icon: Users,
     },
@@ -192,25 +248,37 @@ function SystemAdminHomeCard() {
         {[
           {
             labelAr: 'كلية مسجلة',
-            value: overview?.facultiesCount ?? '—',
+            value: overviewLoading ? null : (overview?.facultiesCount ?? '—'),
           },
           {
             labelAr: 'برنامج أكاديمي',
-            value: overview?.programsCount ?? '—',
+            value: overviewLoading ? null : (overview?.programsCount ?? '—'),
           },
           {
             labelAr: 'حساب مستخدم',
-            value: overview ? users.length : '—',
+            value: overviewLoading
+              ? null
+              : overview
+                ? (overview.usersCount ?? users.length)
+                : '—',
           },
           {
             labelAr: 'مراجع (عرض فقط)',
-            value: overview ? activeReviewersCount : '—',
+            value: overviewLoading ? null : (overview ? activeReviewersCount : '—'),
           },
         ].map((stat) => (
           <div key={stat.labelAr} className="qms-card p-4 text-center">
-            <p className="tabular-nums text-3xl font-extrabold text-navy">
-              {stat.value}
-            </p>
+            {stat.value === null ? (
+              <div
+                role="status"
+                aria-label={`جاري تحميل ${stat.labelAr}`}
+                className="mx-auto my-1.5 h-8 w-14 animate-pulse rounded bg-[#e2e8f0]"
+              />
+            ) : (
+              <p className="tabular-nums text-3xl font-extrabold text-navy">
+                {stat.value}
+              </p>
+            )}
             <p className="mt-1 text-xs font-bold text-[#475569]">
               {stat.labelAr}
             </p>
@@ -247,7 +315,20 @@ function SystemAdminHomeCard() {
               أحدث نشاط في النظام
             </h2>
           </div>
-          {overview && overview.recentActivity.length > 0 ? (
+          {overviewLoading ? (
+            <div
+              role="status"
+              aria-label="جاري تحميل أحدث نشاط في النظام"
+              className="space-y-3 p-4 lg:p-5"
+            >
+              {[0, 1, 2].map((item) => (
+                <div key={item} className="space-y-2">
+                  <div className="h-4 w-2/3 animate-pulse rounded bg-[#e2e8f0]" />
+                  <div className="h-3 w-1/4 animate-pulse rounded bg-[#f1f5f9]" />
+                </div>
+              ))}
+            </div>
+          ) : overview && overview.recentActivity.length > 0 ? (
             <>
               <div className="divide-y divide-[#e2e8f0]">
                 {overview.recentActivity.map((entry) => (
@@ -281,22 +362,37 @@ function SystemAdminHomeCard() {
             <h2 className="text-base font-bold text-navy-dark">حالة الإعداد</h2>
           </div>
           <div className="space-y-3 px-4 py-4 lg:px-5">
-            {setupChecks.map((check) => (
-              <p
-                key={check.labelAr}
-                className="flex items-start gap-2 text-sm text-navy-dark"
+            {overviewLoading ? (
+              <div
+                role="status"
+                aria-label="جاري تحميل حالة الإعداد"
+                className="space-y-3"
               >
-                <CheckCircle2
-                  className={
-                    check.ok
-                      ? 'mt-0.5 h-4 w-4 shrink-0 text-[#15803d]'
-                      : 'mt-0.5 h-4 w-4 shrink-0 text-[#b45309]'
-                  }
-                  aria-hidden="true"
-                />
-                <span>{check.labelAr}</span>
-              </p>
-            ))}
+                {[0, 1, 2, 3].map((item) => (
+                  <div
+                    key={item}
+                    className="h-4 w-4/5 animate-pulse rounded bg-[#e2e8f0]"
+                  />
+                ))}
+              </div>
+            ) : (
+              setupChecks.map((check) => (
+                <p
+                  key={check.labelAr}
+                  className="flex items-start gap-2 text-sm text-navy-dark"
+                >
+                  <CheckCircle2
+                    className={
+                      check.ok
+                        ? 'mt-0.5 h-4 w-4 shrink-0 text-[#15803d]'
+                        : 'mt-0.5 h-4 w-4 shrink-0 text-[#b45309]'
+                    }
+                    aria-hidden="true"
+                  />
+                  <span>{check.labelAr}</span>
+                </p>
+              ))
+            )}
             <p className="border-t border-[#f1f5f9] pt-3 text-xs text-[#64748b]">
               لو أي بند ناقص، كمّله من الكروت اللي فوق عشان ملفات الكليات
               تظهر كاملة عند المركز.
@@ -352,9 +448,16 @@ function FacultyChecklistRoute() {
   );
 }
 
+const routeLoadingFallback = (
+  <div className="mx-auto max-w-[1360px] p-4 lg:p-8">
+    <LoadingSkeleton count={3} />
+  </div>
+);
+
 export function AppRoutes() {
   return (
-    <Routes>
+    <Suspense fallback={routeLoadingFallback}>
+      <Routes>
       <Route
         path="/login"
         element={
@@ -510,7 +613,8 @@ export function AppRoutes() {
       />
 
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }
 

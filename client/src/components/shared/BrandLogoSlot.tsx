@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { cn } from '@/lib/cn';
 
 const logoModules = import.meta.glob<{ default: string }>(
-  '/src/assets/mnu-logo.png',
+  '/src/assets/mnu-logo.webp',
   { eager: true },
 );
 const DEFAULT_LOGO_SRC =
@@ -51,6 +51,9 @@ export function BrandLogoSlot({
         <img
           src={src}
           alt="شعار جامعة المنصورة الأهلية"
+          width={160}
+          height={160}
+          decoding="async"
           className={cn(
             'w-auto object-contain select-none',
             IMG_HEIGHT_CLASSES[size],

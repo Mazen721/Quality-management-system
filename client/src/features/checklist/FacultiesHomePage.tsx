@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
+import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
 import { ApiClientError } from '@/lib/api-client';
 import { fetchChecklistHome } from './checklist.api';
 import { facultyHint } from './checklist-format';
@@ -10,13 +11,15 @@ export function FacultiesHomePage() {
   const homeQuery = useQuery({
     queryKey: ['checklist-home'],
     queryFn: fetchChecklistHome,
+    refetchOnWindowFocus: false,
   });
 
   if (homeQuery.isPending) {
     return (
-      <p className="py-16 text-center text-base font-bold text-[#64748b]">
-        جاري تحميل الكليات…
-      </p>
+      <div className="mx-auto max-w-[1180px]">
+        <div className="mb-5 h-8 w-48 animate-pulse rounded bg-[#e2e8f0]" />
+        <LoadingSkeleton count={4} />
+      </div>
     );
   }
 

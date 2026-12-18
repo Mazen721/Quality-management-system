@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { KeyRound, Pencil, Plus, Power, Search, Users } from 'lucide-react';
 import {
   USER_ROLES,
@@ -21,6 +26,7 @@ import { Select } from '@/components/ui/form-fields';
 import { Input } from '@/components/ui/input';
 import { ConfirmActionModal } from '@/features/hierarchy/HierarchyModals';
 import { ApiClientError, apiRequest } from '@/lib/api-client';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { ResetPasswordModal, UserFormModal } from './UserFormModal';
 
 export function UsersPage() {
@@ -36,25 +42,43 @@ export function UsersPage() {
   const [toggleTarget, setToggleTarget] = useState<UserDto | null>(null);
   const [toggleErrorAr, setToggleErrorAr] = useState<string | null>(null);
 
+  const debouncedSearch = useDebouncedValue(search);
+  const debouncedRoleFilter = useDebouncedValue(roleFilter);
+  const debouncedFacultyFilter = useDebouncedValue(facultyFilter);
+  const debouncedStatusFilter = useDebouncedValue(statusFilter);
+
   const facultiesQuery = useQuery({
     queryKey: ['faculties', 'all-for-users'],
     queryFn: async () => {
       const res = await apiRequest<FacultyDto[]>('/faculties?limit=100');
       return res.data;
     },
+    refetchOnWindowFocus: false,
   });
 
   const usersQuery = useQuery({
-    queryKey: ['users', search, roleFilter, facultyFilter, statusFilter],
+    queryKey: [
+      'users',
+      debouncedSearch,
+      debouncedRoleFilter,
+      debouncedFacultyFilter,
+      debouncedStatusFilter,
+    ],
     queryFn: async () => {
       const params = new URLSearchParams({ limit: '100' });
-      if (search.trim()) params.set('search', search.trim());
-      if (roleFilter) params.set('role', roleFilter);
-      if (facultyFilter) params.set('facultyId', facultyFilter);
-      if (statusFilter !== 'all') params.set('isActive', statusFilter);
+      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
+      if (debouncedRoleFilter) params.set('role', debouncedRoleFilter);
+      if (debouncedFacultyFilter) {
+        params.set('facultyId', debouncedFacultyFilter);
+      }
+      if (debouncedStatusFilter !== 'all') {
+        params.set('isActive', debouncedStatusFilter);
+      }
       const res = await apiRequest<UserDto[]>(`/users?${params.toString()}`);
       return res.data;
     },
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
   });
 
   const invalidate = () =>

@@ -13,11 +13,20 @@ import {
   setAccessToken,
 } from '@/lib/api-client';
 import { AuthContext, type AuthContextValue } from './useAuth';
+import {
+  clearSessionMarker,
+  hasSessionMarker,
+  setSessionMarker,
+} from './session-marker';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<AuthUserDto | null>(null);
-  const [isBootstrapping, setIsBootstrapping] = useState(true);
+  // Logged-out visitors have no session marker, so they skip the blocking
+  // `/auth/refresh` round trip and render the public/login UI immediately.
+  const [isBootstrapping, setIsBootstrapping] = useState<boolean>(() =>
+    hasSessionMarker(),
+  );
   const [sessionNoticeAr, setSessionNoticeAr] = useState<string | null>(null);
 
   // Query keys are not user-scoped, so cached lists belong to whoever was
@@ -28,6 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearSession = useCallback(() => {
     setAccessToken(null);
     setUser(null);
+    clearSessionMarker();
     queryClient.clear();
   }, [queryClient]);
 
@@ -50,6 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // inherit the previous account's cached queries.
       queryClient.clear();
       setAccessToken(session.accessToken);
+      setSessionMarker();
       setUser(session.user);
     },
     [queryClient],
@@ -60,6 +71,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [clearSession]);
 
   useEffect(() => {
+    if (!isBootstrapping) return;
+
     let cancelled = false;
 
     async function bootstrapSession() {
@@ -87,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [applySession, clearSession]);
+  }, [applySession, clearSession, isBootstrapping]);
 
   const login = useCallback(
     async (input: LoginInput): Promise<AuthUserDto> => {

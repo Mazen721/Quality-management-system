@@ -24,6 +24,7 @@ import {
 import { BrandLogoSlot } from '@/components/shared/BrandLogoSlot';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { AuthProvider } from '@/features/auth/AuthContext';
+import { SESSION_MARKER_STORAGE_KEY } from '@/features/auth/session-marker';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { ProtectedRoute } from '@/features/auth/ProtectedRoute';
 import { AppShell } from '@/layouts/AppShell';
@@ -88,6 +89,7 @@ function renderWithAppProviders(ui: React.ReactElement, initialEntry = '/') {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -283,6 +285,7 @@ describe('Phase 7 client verification: RTL DirectionProvider, 10-token StatusBad
   );
 
   it('blocks unauthorized roles inside ProtectedRoute with an Arabic access-denied view', async () => {
+    window.localStorage.setItem(SESSION_MARKER_STORAGE_KEY, '1');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith('/auth/refresh')) {

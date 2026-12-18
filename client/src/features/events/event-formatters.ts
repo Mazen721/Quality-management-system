@@ -1,14 +1,16 @@
+const ARABIC_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('ar-EG', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
 export function formatArabicDateTime(isoString: string | null | undefined): string {
   if (!isoString) return '—';
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('ar-EG', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+  return ARABIC_DATE_TIME_FORMATTER.format(date);
 }
 
 export function toDateTimeLocalValue(isoString: string | null | undefined): string {

@@ -32,9 +32,11 @@ export function NotificationsPage() {
   const listQuery = useQuery({
     queryKey: ['notifications', 'page', page, unreadOnly],
     queryFn: () => fetchNotifications({ page, limit: 15, unreadOnly }),
-    // REST polling instead of Socket.io (Vercel serverless backend).
-    refetchInterval: 30_000,
-    refetchOnWindowFocus: true,
+    // REST polling instead of Socket.io (Vercel serverless backend). Poll
+    // slower and pause while the tab is hidden.
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
   });
 
   const markReadMutation = useMutation({

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   Eye,
   FileSpreadsheet,
@@ -27,6 +27,17 @@ import { ModalSheet } from '@/components/ui/modal-sheet';
 import { formatArabicDateTime } from '@/features/events/event-formatters';
 import { ApiClientError, apiFetchBlob, apiRequest } from '@/lib/api-client';
 import { triggerBlobDownload } from '@/lib/download';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
+
+interface AuditFilterValues {
+  actorSearch: string;
+  actorRole: string;
+  actorJobTitleAr: string;
+  entityType: string;
+  actionFilter: string;
+  fromDate: string;
+  toDate: string;
+}
 
 export function AuditLogsPage() {
   const [page, setPage] = useState(1);
@@ -43,28 +54,17 @@ export function AuditLogsPage() {
   >(null);
   const [exportErrorAr, setExportErrorAr] = useState<string | null>(null);
 
-  function buildFilterParams(includePagination: boolean): string {
-    const params = new URLSearchParams();
-    if (includePagination) {
-      params.set('page', String(page));
-      params.set('limit', '20');
-    }
-    if (actorSearch.trim()) params.set('actorSearch', actorSearch.trim());
-    if (actorRole !== 'ALL') params.set('actorRole', actorRole);
-    if (actorJobTitleAr !== 'ALL') {
-      params.set('actorJobTitleAr', actorJobTitleAr);
-    }
-    if (entityType !== 'ALL') params.set('entityType', entityType);
-    if (actionFilter.trim()) params.set('action', actionFilter.trim());
-    if (fromDate) params.set('fromDate', fromDate);
-    if (toDate) params.set('toDate', toDate);
-    return params.toString();
-  }
+  const debouncedActorSearch = useDebouncedValue(actorSearch);
+  const debouncedActorRole = useDebouncedValue(actorRole);
+  const debouncedActorJobTitleAr = useDebouncedValue(actorJobTitleAr);
+  const debouncedEntityType = useDebouncedValue(entityType);
+  const debouncedActionFilter = useDebouncedValue(actionFilter);
+  const debouncedFromDate = useDebouncedValue(fromDate);
+  const debouncedToDate = useDebouncedValue(toDate);
 
-  const auditQuery = useQuery({
-    queryKey: [
-      'audit-logs',
-      page,
+  function buildFilterParams(
+    includePagination: boolean,
+    filters: AuditFilterValues = {
       actorSearch,
       actorRole,
       actorJobTitleAr,
@@ -72,11 +72,57 @@ export function AuditLogsPage() {
       actionFilter,
       fromDate,
       toDate,
+    },
+  ): string {
+    const params = new URLSearchParams();
+    if (includePagination) {
+      params.set('page', String(page));
+      params.set('limit', '20');
+    }
+    if (filters.actorSearch.trim()) {
+      params.set('actorSearch', filters.actorSearch.trim());
+    }
+    if (filters.actorRole !== 'ALL') params.set('actorRole', filters.actorRole);
+    if (filters.actorJobTitleAr !== 'ALL') {
+      params.set('actorJobTitleAr', filters.actorJobTitleAr);
+    }
+    if (filters.entityType !== 'ALL') {
+      params.set('entityType', filters.entityType);
+    }
+    if (filters.actionFilter.trim()) {
+      params.set('action', filters.actionFilter.trim());
+    }
+    if (filters.fromDate) params.set('fromDate', filters.fromDate);
+    if (filters.toDate) params.set('toDate', filters.toDate);
+    return params.toString();
+  }
+
+  const auditQuery = useQuery({
+    queryKey: [
+      'audit-logs',
+      page,
+      debouncedActorSearch,
+      debouncedActorRole,
+      debouncedActorJobTitleAr,
+      debouncedEntityType,
+      debouncedActionFilter,
+      debouncedFromDate,
+      debouncedToDate,
     ],
     queryFn: async () => {
-      const qs = buildFilterParams(true);
+      const qs = buildFilterParams(true, {
+        actorSearch: debouncedActorSearch,
+        actorRole: debouncedActorRole,
+        actorJobTitleAr: debouncedActorJobTitleAr,
+        entityType: debouncedEntityType,
+        actionFilter: debouncedActionFilter,
+        fromDate: debouncedFromDate,
+        toDate: debouncedToDate,
+      });
       return apiRequest<AuditLogDto[]>(`/audit-logs?${qs}`);
     },
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
   });
 
   async function handleExport(format: 'excel' | 'pdf'): Promise<void> {

@@ -9,15 +9,26 @@ import {
   type TrainingListFilter,
   type UpdateTrainingCourseInput,
 } from '@qms/shared';
-import { ApiClientError, apiFetchBlob, apiRequest } from '@/lib/api-client';
+import {
+  ApiClientError,
+  apiFetchBlob,
+  apiRequest,
+  type ApiPaginationMeta,
+} from '@/lib/api-client';
+
+export interface TrainingListResponse {
+  data: TrainingListDto;
+  meta?: ApiPaginationMeta;
+}
 
 export async function fetchTrainingCourses(
   filter: TrainingListFilter,
-): Promise<TrainingListDto> {
+  page = 1,
+): Promise<TrainingListResponse> {
   const res = await apiRequest<TrainingListDto>(
-    `/training/courses?filter=${filter}`,
+    `/training/courses?filter=${filter}&page=${page}`,
   );
-  return res.data;
+  return { data: res.data, meta: res.meta };
 }
 
 export async function fetchTrainingCourse(

@@ -1,14 +1,16 @@
 import type { ChecklistCountsDto } from '@qms/shared';
 
+const CHECKLIST_DATE_FORMATTER = new Intl.DateTimeFormat('ar-EG', {
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+});
+
 export function formatChecklistDate(iso: string | null | undefined): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('ar-EG', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  }).format(date);
+  return CHECKLIST_DATE_FORMATTER.format(date);
 }
 
 /** The one small hint chip on a faculty card, most urgent first. */

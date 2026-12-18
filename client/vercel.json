@@ -3,6 +3,26 @@
   "installCommand": "cd .. && npm ci --include=dev",
   "buildCommand": "cd .. && npm run build --workspace=@qms/shared && npm run build --workspace=client",
   "outputDirectory": "dist",
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/index.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/(.*)",

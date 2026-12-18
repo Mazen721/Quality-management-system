@@ -25,6 +25,7 @@ import {
   type TrainingCourseDto,
   type TrainingEvaluationQuestionKey,
 } from '@qms/shared';
+import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
 import { Textarea } from '@/components/ui/form-fields';
 import { ApiClientError } from '@/lib/api-client';
 import {
@@ -113,6 +114,7 @@ export function TrainingCoursePage() {
     queryKey: ['training-course', courseId],
     queryFn: () => fetchTrainingCourse(courseId!),
     enabled: Boolean(courseId),
+    refetchOnWindowFocus: false,
   });
 
   const applyCourse = (course: TrainingCourseDto) => {
@@ -185,9 +187,10 @@ export function TrainingCoursePage() {
 
   if (courseQuery.isPending) {
     return (
-      <p className="py-16 text-center text-base font-bold text-[#64748b]">
-        جاري تحميل الدورة…
-      </p>
+      <div className="mx-auto max-w-[980px]">
+        <div className="mb-4 h-5 w-32 animate-pulse rounded bg-[#e2e8f0]" />
+        <LoadingSkeleton variant="rows" count={5} />
+      </div>
     );
   }
 

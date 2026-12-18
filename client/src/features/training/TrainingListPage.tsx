@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
   CalendarDays,
@@ -15,6 +15,7 @@ import {
   TRAINING_LIST_FILTERS,
   type TrainingListFilter,
 } from '@qms/shared';
+import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
 import { ApiClientError } from '@/lib/api-client';
 import { fetchTrainingCourses } from './training.api';
 import {
@@ -34,16 +35,20 @@ export function TrainingListPage() {
   const [filter, setFilter] = useState<TrainingListFilter>(
     TRAINING_LIST_FILTERS.ALL,
   );
+  const [page, setPage] = useState(1);
   const listQuery = useQuery({
-    queryKey: ['training-courses', filter],
-    queryFn: () => fetchTrainingCourses(filter),
+    queryKey: ['training-courses', filter, page],
+    queryFn: () => fetchTrainingCourses(filter, page),
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
   });
 
   if (listQuery.isPending) {
     return (
-      <p className="py-16 text-center text-base font-bold text-[#64748b]">
-        جاري تحميل الدورات التدريبية…
-      </p>
+      <div className="mx-auto max-w-[1180px]">
+        <div className="mb-5 h-8 w-40 animate-pulse rounded bg-[#e2e8f0]" />
+        <LoadingSkeleton count={4} />
+      </div>
     );
   }
 
@@ -66,7 +71,8 @@ export function TrainingListPage() {
     );
   }
 
-  const { courses, permissions } = listQuery.data;
+  const { courses, permissions } = listQuery.data.data;
+  const meta = listQuery.data.meta;
 
   return (
     <div className="mx-auto max-w-[1180px]">
@@ -101,7 +107,10 @@ export function TrainingListPage() {
             type="button"
             role="tab"
             aria-selected={filter === item.value}
-            onClick={() => setFilter(item.value)}
+            onClick={() => {
+              setFilter(item.value);
+              setPage(1);
+            }}
             className={
               filter === item.value
                 ? 'rounded-full bg-navy px-4 py-2 text-sm font-extrabold text-white'
@@ -208,6 +217,34 @@ export function TrainingListPage() {
           })}
         </section>
       )}
+
+      {meta && meta.totalPages > 1 ? (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#e2e8f0] bg-white px-4 py-3">
+          <span className="tabular-nums text-sm text-[#475569]">
+            صفحة {meta.page} من {meta.totalPages}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="inline-flex min-h-[40px] items-center justify-center rounded-[11px] border-[1.5px] border-[#e2e8f0] bg-white px-4 py-2 text-sm font-extrabold text-navy transition-colors hover:bg-navy-tint disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              السابق
+            </button>
+            <button
+              type="button"
+              disabled={page >= meta.totalPages}
+              onClick={() =>
+                setPage((p) => Math.min(meta.totalPages, p + 1))
+              }
+              className="inline-flex min-h-[40px] items-center justify-center rounded-[11px] border-[1.5px] border-[#e2e8f0] bg-white px-4 py-2 text-sm font-extrabold text-navy transition-colors hover:bg-navy-tint disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              التالي
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

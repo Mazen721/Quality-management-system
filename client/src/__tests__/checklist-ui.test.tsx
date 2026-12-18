@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -7,13 +7,14 @@ import {
   type ChecklistFacultyPageDto,
   type ChecklistHomeDto,
   type ChecklistSlotDto,
+  type ChecklistVersionDto,
 } from '@qms/shared';
 import { FacultiesHomePage } from '@/features/checklist/FacultiesHomePage';
 import { FacultyChecklistPage } from '@/features/checklist/FacultyChecklistPage';
 
-function jsonResponse(body: unknown): Response {
+function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
-    status: 200,
+    status,
     headers: { 'Content-Type': 'application/json' },
   });
 }
@@ -85,6 +86,7 @@ function slot(partial: Partial<ChecklistSlotDto>): ChecklistSlotDto {
     isUniversityPlan: false,
     status: CHECKLIST_STATUSES.APPROVED,
     currentVersion: {
+      id: '65f0000000000000000000f1',
       versionNumber: 1,
       originalFilename: 'الخطة.pdf',
       fileFormat: 'PDF',
@@ -202,5 +204,183 @@ describe('002 checklist client UI', () => {
     await waitFor(() =>
       expect(screen.queryByText('رفع ملف')).toBeNull(),
     );
+  });
+
+  it('allows an optional upload note and sends noteAr with multipart upload', async () => {
+    let uploadForm: FormData | null = null;
+    let uploadedSlot: ChecklistSlotDto | null = null;
+    const pageWithUpload: ChecklistFacultyPageDto = {
+      ...FACULTY_PAGE,
+      permissions: {
+        ...FACULTY_PAGE.permissions,
+        canUpload: true,
+      },
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/checklist/faculties/')) {
+        const slots = pageWithUpload.slots.map((item) =>
+          uploadedSlot && item.id === uploadedSlot.id ? uploadedSlot : item,
+        );
+        return jsonResponse({
+          success: true,
+          data: { ...pageWithUpload, slots },
+        });
+      }
+      if (url.endsWith('/direct-upload-intent')) {
+        return jsonResponse(
+          {
+            success: false,
+            error: {
+              code: 'INTERNAL_ERROR',
+              messageAr: 'الرفع المباشر غير مفعّل',
+            },
+          },
+          501,
+        );
+      }
+      if (url.endsWith('/upload')) {
+        uploadForm = init?.body as FormData;
+        uploadedSlot = slot({
+          id: '65f0000000000000000000b4',
+          itemKey: 'unit-manager-selection',
+          groupNumber: 8,
+          groupTitleAr: 'إجراءات اختيار مديري الوحدات',
+          titleAr: 'إجراءات اختيار مديري الوحدات',
+          status: CHECKLIST_STATUSES.WAITING_REVIEW,
+          currentVersion: {
+            id: '65f0000000000000000000f2',
+            versionNumber: 1,
+            originalFilename: 'plan.pdf',
+            fileFormat: 'PDF',
+            byteSize: 8,
+            uploadedAt: '2026-11-18T10:00:00.000Z',
+            uploadedByNameAr: 'د. سامح',
+            uploadNoteAr: 'نسخة أولى للمراجعة',
+          },
+        });
+        return jsonResponse({ success: true, data: uploadedSlot }, 201);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    renderPage(
+      <FacultyChecklistPage facultyId="65f0000000000000000000a2" />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'رفع ملف' }));
+
+    const noteInput = await screen.findByLabelText('ملاحظة الرفع (اختياري)');
+    fireEvent.change(noteInput, { target: { value: 'نسخة أولى للمراجعة' } });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'اختيار الملف ورفعه' }),
+    );
+
+    const fileInput = screen.getByLabelText('اختيار ملف للرفع');
+    const file = new File(['%PDF-1.4'], 'plan.pdf', {
+      type: 'application/pdf',
+    });
+    Object.defineProperty(fileInput, 'files', {
+      configurable: true,
+      value: [file],
+    });
+    fireEvent.change(fileInput);
+
+    await waitFor(() => {
+      expect(uploadForm).toBeInstanceOf(FormData);
+      expect(uploadForm?.get('noteAr')).toBe('نسخة أولى للمراجعة');
+    });
+    expect(
+      await screen.findByText(/ملاحظة الرفع: نسخة أولى للمراجعة/),
+    ).toBeTruthy();
+  });
+
+  it('opens a historical version file when its version row is clicked', async () => {
+    const baseSlot = FACULTY_PAGE.slots[1];
+    const pageWithVersions: ChecklistFacultyPageDto = {
+      ...FACULTY_PAGE,
+      slots: FACULTY_PAGE.slots.map((item) =>
+        item.id === baseSlot.id && item.currentVersion
+          ? {
+              ...item,
+              currentVersion: {
+                ...item.currentVersion,
+                versionNumber: 2,
+              },
+            }
+          : item,
+      ),
+    };
+    const versions: ChecklistVersionDto[] = [
+      {
+        versionNumber: 2,
+        originalFilename: 'الخطة.pdf',
+        fileFormat: 'PDF',
+        byteSize: 2048,
+        uploadedAt: '2026-11-18T09:00:00.000Z',
+        uploadedByNameAr: 'د. سامح',
+        uploadNoteAr: null,
+        isCurrent: true,
+      },
+      {
+        versionNumber: 1,
+        originalFilename: 'الخطة-القديمة.pdf',
+        fileFormat: 'PDF',
+        byteSize: 1800,
+        uploadedAt: '2026-10-01T09:00:00.000Z',
+        uploadedByNameAr: 'د. سامح',
+        uploadNoteAr: null,
+        isCurrent: false,
+      },
+    ];
+
+    const requestedUrls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      requestedUrls.push(url);
+      if (url.includes('/checklist/faculties/')) {
+        return jsonResponse({ success: true, data: pageWithVersions });
+      }
+      if (url.includes('/versions/1/file-url')) {
+        return jsonResponse({
+          success: true,
+          data: {
+            url: 'https://res.cloudinary.com/fake/signed/plan-v1.pdf',
+            expiresAt: null,
+          },
+        });
+      }
+      if (url.endsWith(`/checklist/slots/${baseSlot.id}/versions`)) {
+        return jsonResponse({ success: true, data: versions });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    renderPage(
+      <FacultyChecklistPage facultyId="65f0000000000000000000a2" />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /الإصدارات \(2\)/ }),
+    );
+    const historyButton = await screen.findByRole('button', {
+      name: /الإصدار 1 — الخطة-القديمة\.pdf/,
+    });
+    fireEvent.click(historyButton);
+
+    await waitFor(() => {
+      expect(open).toHaveBeenCalledWith(
+        'https://res.cloudinary.com/fake/signed/plan-v1.pdf',
+        '_blank',
+        'noopener',
+      );
+    });
+    expect(
+      requestedUrls.some((url) =>
+        url.includes(`/checklist/slots/${baseSlot.id}/versions/1/file-url`),
+      ),
+    ).toBe(true);
   });
 });

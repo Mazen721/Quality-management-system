@@ -3,9 +3,11 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CHECKLIST_STATUSES,
+  type ChecklistCountsDto,
   type ChecklistFacultyPageDto,
   type ChecklistSlotDto,
 } from '@qms/shared';
+import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
 import { ApiClientError } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import {
@@ -13,6 +15,7 @@ import {
   fetchChecklistFacultyPage,
   fetchChecklistVersions,
   openChecklistFile,
+  openChecklistVersionFile,
   requestChecklistModification,
   uploadChecklistFile,
 } from './checklist.api';
@@ -23,6 +26,35 @@ import {
   ProgressBar,
   StatusPill,
 } from './checklist-ui';
+
+function recomputeCounts(slots: ChecklistSlotDto[]): ChecklistCountsDto {
+  const counted = slots.filter((slot) => slot.countedInPercentage);
+  const total = counted.length;
+  const approved = counted.filter(
+    (slot) => slot.status === CHECKLIST_STATUSES.APPROVED,
+  ).length;
+  const uploaded = counted.filter(
+    (slot) => slot.currentVersion !== null,
+  ).length;
+  const waitingReview = counted.filter(
+    (slot) => slot.status === CHECKLIST_STATUSES.WAITING_REVIEW,
+  ).length;
+  const needsModification = counted.filter(
+    (slot) => slot.status === CHECKLIST_STATUSES.NEEDS_MODIFICATION,
+  ).length;
+  const missing = counted.filter(
+    (slot) => slot.status === CHECKLIST_STATUSES.MISSING,
+  ).length;
+  return {
+    total,
+    approved,
+    uploaded,
+    waitingReview,
+    needsModification,
+    missing,
+    percentage: total > 0 ? Math.round((approved / total) * 100) : 0,
+  };
+}
 
 function errorMessageAr(err: unknown, fallback: string): string {
   return err instanceof ApiClientError ? err.messageAr : fallback;
@@ -39,14 +71,24 @@ function SlotRow({
   slot,
   page,
   busySlotId,
+  isUploadTarget,
+  uploadNote,
   onUploadClick,
+  onUploadNoteChange,
+  onChooseFile,
+  onCancelUpload,
   onApprove,
   onRequestModification,
 }: {
   slot: ChecklistSlotDto;
   page: ChecklistFacultyPageDto;
   busySlotId: string | null;
+  isUploadTarget: boolean;
+  uploadNote: string;
   onUploadClick: (slot: ChecklistSlotDto) => void;
+  onUploadNoteChange: (value: string) => void;
+  onChooseFile: (slot: ChecklistSlotDto) => void;
+  onCancelUpload: () => void;
   onApprove: (slot: ChecklistSlotDto) => void;
   onRequestModification: (slot: ChecklistSlotDto, noteAr: string) => Promise<boolean>;
 }) {
@@ -58,6 +100,7 @@ function SlotRow({
     queryKey: ['checklist-versions', slot.id],
     queryFn: () => fetchChecklistVersions(slot.id),
     enabled: versionsOpen,
+    refetchOnWindowFocus: false,
   });
 
   const busy = busySlotId === slot.id;
@@ -188,6 +231,49 @@ function SlotRow({
         </div>
       </div>
 
+      {isUploadTarget ? (
+        <div className="mt-3 rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
+          <label
+            htmlFor={`upload-note-${slot.id}`}
+            className="text-sm font-extrabold text-navy"
+          >
+            ملاحظة الرفع (اختياري)
+          </label>
+          <p className="mt-0.5 text-xs font-semibold text-[#64748b]">
+            لو فيه تعديلات أو توضيح للإصدار الجديد، اكتبه هنا عشان يظهر
+            للمراجعين مع الملف.
+          </p>
+          <textarea
+            id={`upload-note-${slot.id}`}
+            name="noteAr"
+            value={uploadNote}
+            onChange={(event) => onUploadNoteChange(event.target.value)}
+            rows={2}
+            maxLength={2000}
+            placeholder="مثال: نسخة محدّثة بعد ملاحظات المركز"
+            className="mt-2 w-full rounded-[10px] border border-[#e2e8f0] bg-white p-3 text-[15px] font-semibold text-navy-dark focus:border-gold focus:outline-none"
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              className={BTN_GOLD}
+              onClick={() => onChooseFile(slot)}
+            >
+              {busy ? 'جاري الرفع…' : 'اختيار الملف ورفعه'}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              className={BTN_GHOST}
+              onClick={onCancelUpload}
+            >
+              إلغاء
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {modificationOpen ? (
         <div className="mt-3 rounded-[12px] border border-[#f3b8c6] bg-[#fff7f8] p-4">
           <label
@@ -249,14 +335,20 @@ function SlotRow({
           ) : (
             <ul className="space-y-1.5">
               {versionsQuery.data.map((v) => (
-                <li
-                  key={v.versionNumber}
-                  className="text-sm font-semibold text-[#475569]"
-                >
-                  الإصدار {v.versionNumber} — {v.originalFilename} ·{' '}
-                  {formatChecklistDate(v.uploadedAt)}
-                  {v.uploadedByNameAr ? ` · ${v.uploadedByNameAr}` : ''}
-                  {v.isCurrent ? ' · الحالي' : ''}
+                <li key={v.versionNumber}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openChecklistVersionFile(slot.id, v.versionNumber)
+                    }
+                    className="w-full rounded-[8px] px-2 py-1.5 text-start text-sm font-semibold text-navy hover:bg-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+                  >
+                    الإصدار {v.versionNumber} — {v.originalFilename} ·{' '}
+                    {formatChecklistDate(v.uploadedAt)}
+                    {v.uploadedByNameAr ? ` · ${v.uploadedByNameAr}` : ''}
+                    {v.isCurrent ? ' · الحالي' : ''}
+                    {v.uploadNoteAr ? ` · ${v.uploadNoteAr}` : ''}
+                  </button>
                 </li>
               ))}
             </ul>
@@ -279,6 +371,7 @@ export function FacultyChecklistPage({
   const [uploadTarget, setUploadTarget] = useState<ChecklistSlotDto | null>(
     null,
   );
+  const [uploadNote, setUploadNote] = useState('');
   const [busySlotId, setBusySlotId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{
     kind: 'success' | 'error';
@@ -288,27 +381,66 @@ export function FacultyChecklistPage({
   const pageQuery = useQuery({
     queryKey: ['checklist-faculty', facultyId],
     queryFn: () => fetchChecklistFacultyPage(facultyId),
+    refetchOnWindowFocus: false,
   });
 
-  const invalidate = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['checklist-faculty', facultyId] }),
-      queryClient.invalidateQueries({ queryKey: ['checklist-home'] }),
-    ]);
+  const invalidate = () => {
+    // The active faculty page is already patched with the authoritative slot
+    // DTO via setQueryData, so mark it stale for a later visit without
+    // immediately overwriting the instant update. Refresh the home summary
+    // in the background so university totals settle too.
+    void queryClient.invalidateQueries({
+      queryKey: ['checklist-faculty', facultyId],
+      refetchType: 'none',
+    });
+    void queryClient.invalidateQueries({ queryKey: ['checklist-home'] });
+  };
+
+  // Apply the slot DTO returned by the mutation immediately so uploads,
+  // approvals and modification requests feel instant; the background
+  // invalidation then reconciles the home summary and server counters.
+  const applySlotToCache = (updatedSlot: ChecklistSlotDto) => {
+    queryClient.setQueryData<ChecklistFacultyPageDto>(
+      ['checklist-faculty', facultyId],
+      (current) => {
+        if (!current) return current;
+        const slots = current.slots.map((slot) =>
+          slot.id === updatedSlot.id ? updatedSlot : slot,
+        );
+        return {
+          ...current,
+          slots,
+          counts: recomputeCounts(slots),
+        };
+      },
+    );
   };
 
   const uploadMutation = useMutation({
-    mutationFn: ({ slot, file }: { slot: ChecklistSlotDto; file: File }) =>
-      uploadChecklistFile(slot.id, file),
+    mutationFn: ({
+      slot,
+      file,
+      noteAr,
+    }: {
+      slot: ChecklistSlotDto;
+      file: File;
+      noteAr?: string;
+    }) => uploadChecklistFile(slot.id, file, noteAr),
     onMutate: ({ slot }) => setBusySlotId(slot.id),
-    onSuccess: async (_dto, { slot }) => {
+    onSuccess: (updatedSlot, { slot }) => {
+      applySlotToCache(updatedSlot);
+      setUploadTarget(null);
+      setUploadNote('');
       setBanner({
         kind: 'success',
         textAr: slot.isUniversityPlan
           ? 'تم رفع الخطة الاستراتيجية للجامعة، وهتظهر دلوقتي في كل الكليات.'
           : 'تم رفع الملف، والبند بقى مستني مراجعة المركز.',
       });
-      await invalidate();
+      void queryClient.invalidateQueries({
+        queryKey: ['checklist-versions', slot.id],
+      });
+      invalidate();
     },
     onError: (err) =>
       setBanner({
@@ -319,11 +451,13 @@ export function FacultyChecklistPage({
   });
 
   const approveMutation = useMutation({
-    mutationFn: (slot: ChecklistSlotDto) => approveChecklistSlot(slot.id),
+    mutationFn: (slot: ChecklistSlotDto) =>
+      approveChecklistSlot(slot.id, slot.currentVersion?.id),
     onMutate: (slot) => setBusySlotId(slot.id),
-    onSuccess: async () => {
+    onSuccess: (updatedSlot) => {
+      applySlotToCache(updatedSlot);
       setBanner({ kind: 'success', textAr: 'تم اعتماد البند.' });
-      await invalidate();
+      invalidate();
     },
     onError: (err) =>
       setBanner({
@@ -335,14 +469,19 @@ export function FacultyChecklistPage({
 
   const modificationMutation = useMutation({
     mutationFn: ({ slot, noteAr }: { slot: ChecklistSlotDto; noteAr: string }) =>
-      requestChecklistModification(slot.id, noteAr),
+      requestChecklistModification(
+        slot.id,
+        noteAr,
+        slot.currentVersion?.id,
+      ),
     onMutate: ({ slot }) => setBusySlotId(slot.id),
-    onSuccess: async () => {
+    onSuccess: (updatedSlot) => {
+      applySlotToCache(updatedSlot);
       setBanner({
         kind: 'success',
         textAr: 'تم إرسال طلب التعديل، والملاحظة باينة للكلية على البند.',
       });
-      await invalidate();
+      invalidate();
     },
     onError: (err) =>
       setBanner({
@@ -352,11 +491,24 @@ export function FacultyChecklistPage({
     onSettled: () => setBusySlotId(null),
   });
 
+  const handleChooseFile = (target: ChecklistSlotDto) => {
+    // Set accept imperatively: state may not have rendered yet, and the
+    // previous slot could be document vs video.
+    if (fileInputRef.current) {
+      fileInputRef.current.accept =
+        target.fileKind === 'video'
+          ? 'video/mp4,.mp4'
+          : '.pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      fileInputRef.current.click();
+    }
+  };
+
   if (pageQuery.isPending) {
     return (
-      <p className="py-16 text-center text-base font-bold text-[#64748b]">
-        جاري تحميل ملف الكلية…
-      </p>
+      <div className="mx-auto max-w-[1180px]">
+        <div className="mb-5 h-8 w-48 animate-pulse rounded bg-[#e2e8f0]" />
+        <LoadingSkeleton variant="rows" count={6} />
+      </div>
     );
   }
 
@@ -465,18 +617,18 @@ export function FacultyChecklistPage({
                 slot={slot}
                 page={page}
                 busySlotId={busySlotId}
+                isUploadTarget={uploadTarget?.id === slot.id}
+                uploadNote={uploadNote}
                 onUploadClick={(target) => {
                   setUploadTarget(target);
+                  setUploadNote('');
                   setBanner(null);
-                  // Set accept imperatively: state may not have rendered yet,
-                  // and the previous slot could be document vs video.
-                  if (fileInputRef.current) {
-                    fileInputRef.current.accept =
-                      target.fileKind === 'video'
-                        ? 'video/mp4,.mp4'
-                        : '.pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-                    fileInputRef.current.click();
-                  }
+                }}
+                onUploadNoteChange={setUploadNote}
+                onChooseFile={handleChooseFile}
+                onCancelUpload={() => {
+                  setUploadTarget(null);
+                  setUploadNote('');
                 }}
                 onApprove={(target) => approveMutation.mutate(target)}
                 onRequestModification={async (target, noteAr) => {
@@ -510,7 +662,11 @@ export function FacultyChecklistPage({
           const file = event.target.files?.[0];
           event.target.value = '';
           if (file && uploadTarget) {
-            uploadMutation.mutate({ slot: uploadTarget, file });
+            uploadMutation.mutate({
+              slot: uploadTarget,
+              file,
+              noteAr: uploadNote.trim() || undefined,
+            });
           }
         }}
       />

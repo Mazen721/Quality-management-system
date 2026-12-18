@@ -5,6 +5,7 @@ import type { UserRole } from '@qms/shared';
 import { EmptyStateCard } from '@/components/shared/EmptyStateCard';
 import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
 import { NotificationBellPopover } from '@/features/notifications/NotificationBellPopover';
+import { NotificationBellProvider } from '@/features/notifications/NotificationBellProvider';
 import { AppShell } from '@/layouts/AppShell';
 import { getDefaultHomeRouteForRole } from '@/lib/navigation';
 import { ChangePasswordModal } from './ChangePasswordModal';
@@ -46,33 +47,35 @@ export function ProtectedRoute({
     // accounts lands here with no way to log out or go anywhere labelled.
     return (
       <>
-        <AppShell
-          pageTitleAr="صلاحيات الوصول"
-          user={{
-            fullNameAr: user.fullNameAr,
-            role: user.role,
-            jobTitleAr: user.jobTitleAr,
-            facultyNameAr: user.faculty?.nameAr ?? null,
-          }}
-          renderNotificationTrigger={(compact) => (
-            <NotificationBellPopover compact={compact} />
-          )}
-          onOpenNotifications={() => navigate('/notifications')}
-          onChangePassword={() => setChangePasswordOpen(true)}
-          onLogout={() => {
-            void logout().then(() => navigate('/login', { replace: true }));
-          }}
-        >
-          <EmptyStateCard
-            icon={ShieldAlert}
-            titleAr="غير مصرح لك بالوصول إلى هذه الصفحة"
-            descriptionAr="لا يمتلك دورك الوظيفي الحالي صلاحية استعراض هذا القسم من المنصة."
-            actionLabelAr="العودة إلى صفحتي الرئيسية"
-            onAction={() =>
-              navigate(getDefaultHomeRouteForRole(user.role), { replace: true })
-            }
-          />
-        </AppShell>
+        <NotificationBellProvider>
+          <AppShell
+            pageTitleAr="صلاحيات الوصول"
+            user={{
+              fullNameAr: user.fullNameAr,
+              role: user.role,
+              jobTitleAr: user.jobTitleAr,
+              facultyNameAr: user.faculty?.nameAr ?? null,
+            }}
+            renderNotificationTrigger={(compact) => (
+              <NotificationBellPopover compact={compact} />
+            )}
+            onOpenNotifications={() => navigate('/notifications')}
+            onChangePassword={() => setChangePasswordOpen(true)}
+            onLogout={() => {
+              void logout().then(() => navigate('/login', { replace: true }));
+            }}
+          >
+            <EmptyStateCard
+              icon={ShieldAlert}
+              titleAr="غير مصرح لك بالوصول إلى هذه الصفحة"
+              descriptionAr="لا يمتلك دورك الوظيفي الحالي صلاحية استعراض هذا القسم من المنصة."
+              actionLabelAr="العودة إلى صفحتي الرئيسية"
+              onAction={() =>
+                navigate(getDefaultHomeRouteForRole(user.role), { replace: true })
+              }
+            />
+          </AppShell>
+        </NotificationBellProvider>
 
         <ChangePasswordModal
           open={changePasswordOpen}

@@ -31,8 +31,8 @@ export function TrainingCourseFormPage() {
   const queryClient = useQueryClient();
 
   const listQuery = useQuery({
-    queryKey: ['training-courses', TRAINING_LIST_FILTERS.ALL],
-    queryFn: () => fetchTrainingCourses(TRAINING_LIST_FILTERS.ALL),
+    queryKey: ['training-courses', TRAINING_LIST_FILTERS.ALL, 1],
+    queryFn: () => fetchTrainingCourses(TRAINING_LIST_FILTERS.ALL, 1),
   });
   const courseQuery = useQuery({
     queryKey: ['training-course', courseId],
@@ -54,7 +54,7 @@ export function TrainingCourseFormPage() {
   const [extraLinkUrl, setExtraLinkUrl] = useState('');
   const [errorAr, setErrorAr] = useState<string | null>(null);
 
-  const permissions = listQuery.data?.permissions;
+  const permissions = listQuery.data?.data.permissions;
   const targetableFaculties = permissions?.targetableFaculties ?? [];
 
   // One-time form initialisation when permissions/course arrive

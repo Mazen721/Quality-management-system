@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { Bell, CheckCheck, ExternalLink } from 'lucide-react';
 import { NOTIFICATION_TYPE_LABELS_AR, type NotificationDto } from '@qms/shared';
@@ -7,7 +7,12 @@ import { Button } from '@/components/ui/button';
 import { formatArabicDateTime } from '@/features/events/event-formatters';
 import { cn } from '@/lib/cn';
 import {
-  fetchNotifications,
+  useNotificationPopoverQuery,
+  useNotificationUnreadCountQuery,
+  useSharedNotificationUnreadCountQuery,
+  type NotificationUnreadCountQuery,
+} from './notification-bell-context';
+import {
   markAllNotificationsRead,
   markNotificationRead,
 } from './notifications.api';
@@ -17,21 +22,40 @@ export function NotificationBellPopover({
 }: {
   compact?: boolean;
 }) {
+  const sharedUnreadCountQuery = useSharedNotificationUnreadCountQuery();
+  if (sharedUnreadCountQuery) {
+    return (
+      <NotificationBellPopoverContent
+        compact={compact}
+        unreadCountQuery={sharedUnreadCountQuery}
+      />
+    );
+  }
+  return <StandaloneNotificationBellPopover compact={compact} />;
+}
+
+function StandaloneNotificationBellPopover({ compact }: { compact: boolean }) {
+  const unreadCountQuery = useNotificationUnreadCountQuery();
+  return (
+    <NotificationBellPopoverContent
+      compact={compact}
+      unreadCountQuery={unreadCountQuery}
+    />
+  );
+}
+
+function NotificationBellPopoverContent({
+  compact,
+  unreadCountQuery,
+}: {
+  compact: boolean;
+  unreadCountQuery: NotificationUnreadCountQuery;
+}) {
   const [open, setOpen] = useState(false);
+  const notificationsQuery = useNotificationPopoverQuery(open);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-
-  const notificationsQuery = useQuery({
-    queryKey: ['notifications', 'popover'],
-    queryFn: () => fetchNotifications({ page: 1, limit: 8 }),
-    staleTime: 15_000,
-    // Plain REST polling (no Socket.io): the backend runs as a Vercel
-    // serverless function, so the bell refetches on an interval and on
-    // window focus instead of holding a socket open.
-    refetchInterval: 30_000,
-    refetchOnWindowFocus: true,
-  });
 
   const markReadMutation = useMutation({
     mutationFn: markNotificationRead,
@@ -74,7 +98,7 @@ export function NotificationBellPopover({
   }, [open]);
 
   const items = notificationsQuery.data?.data.items ?? [];
-  const unreadCount = notificationsQuery.data?.data.unreadCount ?? 0;
+  const unreadCount = unreadCountQuery.data?.data.unreadCount ?? 0;
 
   function handleSelectNotification(item: NotificationDto): void {
     if (!item.isRead) {
@@ -142,7 +166,8 @@ export function NotificationBellPopover({
           </div>
 
           <div className="max-h-[360px] divide-y divide-[#e2e8f0] overflow-y-auto">
-            {notificationsQuery.isLoading ? (
+            {notificationsQuery.isLoading ||
+            (open && notificationsQuery.isPending) ? (
               <div className="p-4 text-center text-sm text-[#64748b]">
                 جارٍ تحميل الإشعارات...
               </div>
