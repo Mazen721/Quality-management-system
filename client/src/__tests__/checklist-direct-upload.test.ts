@@ -22,8 +22,53 @@ function errorResponse(status: number, messageAr: string): Response {
   );
 }
 
+// Fake XHR: uploads now go through XMLHttpRequest for progress + cancel.
+class FakeXHR {
+  static instances: FakeXHR[] = [];
+  upload: { onprogress: ((e: ProgressEvent) => void) | null } = {
+    onprogress: null,
+  };
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+  status = 200;
+  responseText = JSON.stringify({
+    success: true,
+    data: { id: 's1', status: 'WAITING_REVIEW' },
+  });
+  url = '';
+  body: FormData | null = null;
+  headers: Record<string, string> = {};
+  open(_method: string, url: string): void {
+    this.url = url;
+  }
+  setRequestHeader(name: string, value: string): void {
+    this.headers[name] = value;
+  }
+  send(body: FormData): void {
+    this.body = body;
+    FakeXHR.instances.push(this);
+    this.upload.onprogress?.({
+      lengthComputable: true,
+      loaded: 50,
+      total: 100,
+    } as ProgressEvent);
+    queueMicrotask(() => this.onload?.());
+  }
+  abort(): void {
+    this.onabort?.();
+  }
+}
+
+function installFakeXHR(): typeof FakeXHR {
+  FakeXHR.instances = [];
+  vi.stubGlobal('XMLHttpRequest', FakeXHR);
+  return FakeXHR;
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('checklist direct-to-Cloudinary upload (client)', () => {
@@ -65,17 +110,25 @@ describe('checklist direct-to-Cloudinary upload (client)', () => {
       },
     );
 
+    const xhr = installFakeXHR();
+    const progress: number[] = [];
     const file = new File(['fake-mp4-bytes'], 'evacuation.mp4', {
       type: 'video/mp4',
     });
-    const result = await uploadChecklistFile('s1', file);
+    const result = await uploadChecklistFile('s1', file, undefined, {
+      onProgress: (percent) => progress.push(percent),
+    });
     expect(result.status).toBe('WAITING_REVIEW');
     expect(calls.map((c) => c.url)).toEqual([
       expect.stringContaining('/direct-upload-intent'),
-      'https://api.cloudinary.com/v1_1/fake/video/upload',
       expect.stringContaining('/direct-upload-complete'),
     ]);
-    const cloudinaryForm = calls[1].init?.body as FormData;
+    expect(xhr.instances).toHaveLength(1);
+    expect(xhr.instances[0].url).toBe(
+      'https://api.cloudinary.com/v1_1/fake/video/upload',
+    );
+    expect(progress).toContain(50);
+    const cloudinaryForm = xhr.instances[0].body as FormData;
     expect(cloudinaryForm.get('signature')).toBe('signed');
     expect(cloudinaryForm.get('file')).toBeInstanceOf(File);
     // The multipart API upload endpoint is never touched.
@@ -96,12 +149,14 @@ describe('checklist direct-to-Cloudinary upload (client)', () => {
       throw new Error(`Unexpected fetch: ${url}`);
     });
 
+    const xhr = installFakeXHR();
     const file = new File(['%PDF-1.4'], 'doc.pdf', {
       type: 'application/pdf',
     });
     const result = await uploadChecklistFile('s1', file);
     expect(result.status).toBe('WAITING_REVIEW');
-    expect(urls).toHaveLength(2);
+    expect(urls).toHaveLength(1);
+    expect(xhr.instances[0].url).toContain('/slots/s1/upload');
   });
 
   it('rejects >4.5MB with a clear Arabic error before Cloudinary is configured', async () => {
@@ -152,6 +207,7 @@ describe('checklist direct-to-Cloudinary upload (client)', () => {
     const file = new File(['%PDF-1.4'], 'doc.pdf', {
       type: 'application/pdf',
     });
+    installFakeXHR();
     await uploadChecklistFile('s1', file, '  نسخة محدثة بعد المراجعة  ');
 
     const intentCall = calls.find((c) =>
@@ -171,26 +227,43 @@ describe('checklist direct-to-Cloudinary upload (client)', () => {
   });
 
   it('passes noteAr in the multipart fallback form field', async () => {
-    let uploadBody: BodyInit | null | undefined;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith('/direct-upload-intent')) {
         return errorResponse(501, 'الرفع المباشر غير مفعّل');
       }
-      if (url.endsWith('/upload')) {
-        uploadBody = init?.body;
-        return jsonResponse({ id: 's1', status: 'WAITING_REVIEW' }, 201);
-      }
       throw new Error(`Unexpected fetch: ${url}`);
     });
+    const xhr = installFakeXHR();
 
     const file = new File(['%PDF-1.4'], 'doc.pdf', {
       type: 'application/pdf',
     });
     await uploadChecklistFile('s1', file, 'ملاحظة الرفع');
 
-    expect(uploadBody).toBeInstanceOf(FormData);
-    expect((uploadBody as FormData).get('noteAr')).toBe('ملاحظة الرفع');
+    expect(xhr.instances[0].body).toBeInstanceOf(FormData);
+    expect(xhr.instances[0].body?.get('noteAr')).toBe('ملاحظة الرفع');
+  });
+
+  it('cancelling an upload rejects with a clear Arabic message', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/direct-upload-intent')) {
+        return errorResponse(501, 'الرفع المباشر غير مفعّل');
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    installFakeXHR();
+    const controller = new AbortController();
+    controller.abort();
+    const file = new File(['%PDF-1.4'], 'doc.pdf', {
+      type: 'application/pdf',
+    });
+    await expect(
+      uploadChecklistFile('s1', file, undefined, {
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ messageAr: 'تم إلغاء الرفع.' });
   });
 
   it('opens Cloudinary files via the signed file-url', async () => {

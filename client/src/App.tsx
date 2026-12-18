@@ -22,7 +22,7 @@ import {
 import { NotificationBellPopover } from '@/features/notifications/NotificationBellPopover';
 import { NotificationBellProvider } from '@/features/notifications/NotificationBellProvider';
 import { AppShell } from '@/layouts/AppShell';
-import { apiRequest } from '@/lib/api-client';
+import { apiRequest, fetchAllPages } from '@/lib/api-client';
 import { formatArabicDateTime } from '@/features/events/event-formatters';
 
 const AuditLogsPage = lazy(() =>
@@ -145,20 +145,16 @@ function SystemAdminHomeCard() {
     queryFn: async () => {
       const [facultiesRes, programsRes, usersRes, auditRes] =
         await Promise.all([
-          apiRequest<unknown[]>('/faculties?limit=100'),
-          apiRequest<unknown[]>('/programs?limit=100'),
-          apiRequest<AdminOverviewUser[]>('/users?page=1&limit=100'),
+          fetchAllPages<unknown>('/faculties'),
+          fetchAllPages<unknown>('/programs'),
+          fetchAllPages<AdminOverviewUser>('/users'),
           apiRequest<AdminOverviewAuditEntry[]>('/audit-logs?page=1&limit=5'),
         ]);
-      const facultiesCount =
-        facultiesRes.meta?.total ?? facultiesRes.data.length;
-      const programsCount = programsRes.meta?.total ?? programsRes.data.length;
-      const usersCount = usersRes.meta?.total ?? usersRes.data.length;
       return {
-        facultiesCount,
-        programsCount,
-        usersCount,
-        users: usersRes.data,
+        facultiesCount: facultiesRes.total,
+        programsCount: programsRes.total,
+        usersCount: usersRes.total,
+        users: usersRes.items,
         recentActivity: auditRes.data,
       };
     },

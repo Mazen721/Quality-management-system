@@ -28,6 +28,7 @@ import {
 } from '../modules/checklist/checklist.service.js';
 import { FacultyModel } from '../modules/hierarchy/faculty.model.js';
 import { NotificationModel } from '../modules/notifications/notification.model.js';
+import { waitForOutboxIdle } from '../modules/outbox/outbox.service.js';
 import { seedChecklistDemoData, seedInstitutionalData } from '../seeds/seed.js';
 
 function pdfBuffer(tag = 'v1'): Buffer {
@@ -189,7 +190,8 @@ describe('002 checklist: sync, percentages, permissions, in-item review', () => 
     expect(upload.body.data.status).toBe(CHECKLIST_STATUSES.WAITING_REVIEW);
     expect(upload.body.data.currentVersion.versionNumber).toBe(1);
 
-    // Centre notified about the upload.
+    // Centre notified about the upload (via outbox background drain).
+    await waitForOutboxIdle();
     expect(
       await NotificationModel.countDocuments({
         titleAr: 'ملف جديد مستني المراجعة',
@@ -252,6 +254,7 @@ describe('002 checklist: sync, percentages, permissions, in-item review', () => 
     expect(finalPage.counts.percentage).toBe(Math.round((1 / 17) * 100));
 
     // Faculty notified on modification request and approval.
+    await waitForOutboxIdle();
     expect(
       await NotificationModel.countDocuments({
         titleAr: 'المركز طلب تعديل بند في ملف الكلية',

@@ -49,6 +49,28 @@ export function AuditLogsPage() {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [selectedLog, setSelectedLog] = useState<AuditLogDto | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailErrorAr, setDetailErrorAr] = useState<string | null>(null);
+
+  // The list response omits before/after snapshots (heavy); fetch the
+  // full entry on open so the detail view actually shows them.
+  async function openLogDetail(entry: AuditLogDto): Promise<void> {
+    setSelectedLog(entry);
+    setDetailErrorAr(null);
+    setDetailLoading(true);
+    try {
+      const res = await apiRequest<AuditLogDto>(`/audit-logs/${entry.id}`);
+      setSelectedLog(res.data);
+    } catch (err) {
+      setDetailErrorAr(
+        err instanceof ApiClientError
+          ? err.messageAr
+          : 'تعذر تحميل تفاصيل القيد، يرجى المحاولة مرة أخرى.',
+      );
+    } finally {
+      setDetailLoading(false);
+    }
+  }
   const [exportingFormat, setExportingFormat] = useState<
     'excel' | 'pdf' | null
   >(null);
@@ -405,7 +427,7 @@ export function AuditLogsPage() {
                           type="button"
                           variant="secondary"
                           size="sm"
-                          onClick={() => setSelectedLog(entry)}
+                          onClick={() => void openLogDetail(entry)}
                         >
                           <Eye className="h-4 w-4" aria-hidden="true" />
                           <span>عرض</span>
@@ -443,7 +465,7 @@ export function AuditLogsPage() {
                       variant="secondary"
                       size="sm"
                       className="w-full"
-                      onClick={() => setSelectedLog(entry)}
+                      onClick={() => void openLogDetail(entry)}
                     >
                       <Eye className="h-4 w-4" aria-hidden="true" />
                       <span>استعراض تفاصيل القيد</span>
@@ -532,15 +554,25 @@ export function AuditLogsPage() {
               </div>
             </div>
 
+            {detailErrorAr ? (
+              <div
+                role="alert"
+                className="rounded-[10px] border border-[#fca5a5] bg-[#fef2f2] px-4 py-3 text-sm font-bold text-[#7f1d1d]"
+              >
+                {detailErrorAr}
+              </div>
+            ) : null}
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <div className="rounded-[10px] border border-[#e2e8f0] p-3">
                 <h3 className="mb-2 text-xs font-bold text-[#7f1d1d]">
                   الحالة قبل التنفيذ
                 </h3>
                 <pre className="bidi-ltr max-h-60 overflow-auto rounded bg-surface-muted p-2.5 text-xs text-navy-dark">
-                  {selectedLog.beforeState
-                    ? JSON.stringify(selectedLog.beforeState, null, 2)
-                    : '—'}
+                  {detailLoading
+                    ? 'جاري تحميل التفاصيل…'
+                    : selectedLog.beforeState
+                      ? JSON.stringify(selectedLog.beforeState, null, 2)
+                      : 'لا توجد حالة قبلية مسجلة لهذا الإجراء.'}
                 </pre>
               </div>
               <div className="rounded-[10px] border border-[#e2e8f0] p-3">
@@ -548,9 +580,11 @@ export function AuditLogsPage() {
                   الحالة بعد التنفيذ
                 </h3>
                 <pre className="bidi-ltr max-h-60 overflow-auto rounded bg-surface-muted p-2.5 text-xs text-navy-dark">
-                  {selectedLog.afterState
-                    ? JSON.stringify(selectedLog.afterState, null, 2)
-                    : '—'}
+                  {detailLoading
+                    ? 'جاري تحميل التفاصيل…'
+                    : selectedLog.afterState
+                      ? JSON.stringify(selectedLog.afterState, null, 2)
+                      : 'لا توجد حالة بعدية مسجلة لهذا الإجراء.'}
                 </pre>
               </div>
             </div>

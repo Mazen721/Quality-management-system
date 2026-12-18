@@ -33,7 +33,7 @@ import {
 } from '../../providers/storage/storage.provider.js';
 import { validateUploadedFileBuffer } from '../../providers/storage/file-validator.js';
 import { AppError } from '../../utils/app-error.js';
-import { AuditService, toAuditActor } from '../audit/audit.service.js';
+import { toAuditActor } from '../audit/audit.service.js';
 import {
   FacultyModel,
   type FacultyRaw,
@@ -42,7 +42,11 @@ import {
   ProgramModel,
   type ProgramRaw,
 } from '../hierarchy/program.model.js';
-import { NotificationsService } from '../notifications/notifications.service.js';
+import {
+  auditOutboxJob,
+  enqueueOutboxJobs,
+  type OutboxJobInput,
+} from '../outbox/outbox.service.js';
 import {
   ChecklistFileVersionModel,
   type ChecklistFileVersionRaw,
@@ -63,6 +67,12 @@ import { ChecklistSyncStateModel } from './checklist-sync-state.model.js';
  */
 
 const CHECKLIST_SYNC_VERSION = 1;
+
+/** Derived from template content — no manual version bump to forget. */
+export const CHECKLIST_TEMPLATE_HASH = createHash('sha256')
+  .update(JSON.stringify(CHECKLIST_TEMPLATE))
+  .digest('hex')
+  .slice(0, 32);
 const CHECKLIST_SYNC_STATE_ID = 'slots';
 
 interface SlotSeed {
@@ -179,7 +189,7 @@ async function upsertSlotSeeds(seeds: readonly SlotSeed[]): Promise<void> {
 async function markChecklistSyncComplete(): Promise<void> {
   await ChecklistSyncStateModel.updateOne(
     { _id: CHECKLIST_SYNC_STATE_ID },
-    { $set: { version: CHECKLIST_SYNC_VERSION } },
+    { $set: { version: CHECKLIST_SYNC_VERSION, templateHash: CHECKLIST_TEMPLATE_HASH } },
     { upsert: true },
   );
 }
@@ -243,9 +253,9 @@ let checklistBootstrapInFlight: Promise<void> | null = null;
  */
 export async function ensureChecklistBootstrap(): Promise<void> {
   const state = await ChecklistSyncStateModel.findById(CHECKLIST_SYNC_STATE_ID)
-    .select('version')
-    .lean<{ version: number } | null>();
-  if (state?.version === CHECKLIST_SYNC_VERSION) {
+    .select('version templateHash')
+    .lean<{ version: number; templateHash?: string | null } | null>();
+  if (state?.templateHash === CHECKLIST_TEMPLATE_HASH) {
     return;
   }
   if (!checklistBootstrapInFlight) {
@@ -254,9 +264,9 @@ export async function ensureChecklistBootstrap(): Promise<void> {
         const current = await ChecklistSyncStateModel.findById(
           CHECKLIST_SYNC_STATE_ID,
         )
-          .select('version')
-          .lean<{ version: number } | null>();
-        if (current?.version === CHECKLIST_SYNC_VERSION) {
+          .select('version templateHash')
+          .lean<{ version: number; templateHash?: string | null } | null>();
+        if (current?.templateHash === CHECKLIST_TEMPLATE_HASH) {
           return;
         }
         await ensureAllChecklistSlots();
@@ -843,31 +853,36 @@ async function finalizeChecklistUpload(params: {
     : null;
   const titleAr = slotDisplayTitle(updatedSlot.toObject());
 
-  await AuditService.record({
-    actor: toAuditActor(actor),
-    action: isUniversityPlan
-      ? 'CHECKLIST_UNIVERSITY_PLAN_UPLOADED'
-      : 'CHECKLIST_FILE_UPLOADED',
-    summaryAr: isUniversityPlan
-      ? `رفع المركز الخطة الاستراتيجية للجامعة (إصدار ${versionNumber}).`
-      : `رفعت ${faculty?.nameAr ?? 'الكلية'} ملف «${titleAr}» (إصدار ${versionNumber}).`,
-    entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
-    entityId: updatedSlot._id,
-    facultyId: updatedSlot.facultyId,
-    beforeState: { status: beforeStatus },
-    afterState: { status: updatedSlot.status, versionNumber },
-    req,
-  });
-
-  if (!isUniversityPlan && updatedSlot.facultyId) {
-    await NotificationsService.notifyChecklistUploaded({
-      slotId: updatedSlot._id,
+  const uploadJobs: OutboxJobInput[] = [
+    auditOutboxJob({
+      actor: toAuditActor(actor),
+      action: isUniversityPlan
+        ? 'CHECKLIST_UNIVERSITY_PLAN_UPLOADED'
+        : 'CHECKLIST_FILE_UPLOADED',
+      summaryAr: isUniversityPlan
+        ? `رفع المركز الخطة الاستراتيجية للجامعة (إصدار ${versionNumber}).`
+        : `رفعت ${faculty?.nameAr ?? 'الكلية'} ملف «${titleAr}» (إصدار ${versionNumber}).`,
+      entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
+      entityId: updatedSlot._id,
       facultyId: updatedSlot.facultyId,
-      facultyNameAr: faculty?.nameAr ?? 'الكلية',
-      itemTitleAr: titleAr,
-      versionNumber,
-    }).catch(() => undefined);
+      beforeState: { status: beforeStatus },
+      afterState: { status: updatedSlot.status, versionNumber },
+      req,
+    }),
+  ];
+  if (!isUniversityPlan && updatedSlot.facultyId) {
+    uploadJobs.push({
+      kind: 'notify-checklist-uploaded',
+      payload: {
+        slotId: updatedSlot._id.toHexString(),
+        facultyId: updatedSlot.facultyId.toHexString(),
+        facultyNameAr: faculty?.nameAr ?? 'الكلية',
+        itemTitleAr: titleAr,
+        versionNumber,
+      },
+    });
   }
+  await enqueueOutboxJobs(uploadJobs);
 
   const [dto] = await mapSlotsToDto([updatedSlot.toObject()]);
   return dto;
@@ -1392,25 +1407,30 @@ export class ChecklistService {
     }
     const titleAr = slotDisplayTitle(updated.toObject());
 
-    await AuditService.record({
-      actor: toAuditActor(actor),
-      action: 'CHECKLIST_SLOT_APPROVED',
-      summaryAr: `اعتمد المركز بند «${titleAr}».`,
-      entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
-      entityId: updated._id,
-      facultyId: updated.facultyId,
-      beforeState: { status: CHECKLIST_STATUSES.WAITING_REVIEW },
-      afterState: { status: updated.status },
-      req,
-    });
-
-    if (updated.facultyId) {
-      await NotificationsService.notifyChecklistApproved({
-        slotId: updated._id,
+    const approveJobs: OutboxJobInput[] = [
+      auditOutboxJob({
+        actor: toAuditActor(actor),
+        action: 'CHECKLIST_SLOT_APPROVED',
+        summaryAr: `اعتمد المركز بند «${titleAr}».`,
+        entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
+        entityId: updated._id,
         facultyId: updated.facultyId,
-        itemTitleAr: titleAr,
-      }).catch(() => undefined);
+        beforeState: { status: CHECKLIST_STATUSES.WAITING_REVIEW },
+        afterState: { status: updated.status },
+        req,
+      }),
+    ];
+    if (updated.facultyId) {
+      approveJobs.push({
+        kind: 'notify-checklist-approved',
+        payload: {
+          slotId: updated._id.toHexString(),
+          facultyId: updated.facultyId.toHexString(),
+          itemTitleAr: titleAr,
+        },
+      });
     }
+    await enqueueOutboxJobs(approveJobs);
 
     const [dto] = await mapSlotsToDto([updated.toObject()]);
     return dto;
@@ -1479,26 +1499,31 @@ export class ChecklistService {
     }
     const titleAr = slotDisplayTitle(updated.toObject());
 
-    await AuditService.record({
-      actor: toAuditActor(actor),
-      action: 'CHECKLIST_MODIFICATION_REQUESTED',
-      summaryAr: `طلب المركز تعديل بند «${titleAr}»: ${params.noteAr}`,
-      entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
-      entityId: updated._id,
-      facultyId: updated.facultyId,
-      beforeState: { status: CHECKLIST_STATUSES.WAITING_REVIEW },
-      afterState: { status: updated.status, reviewNoteAr: params.noteAr },
-      req,
-    });
-
-    if (updated.facultyId) {
-      await NotificationsService.notifyChecklistModificationRequested({
-        slotId: updated._id,
+    const modificationJobs: OutboxJobInput[] = [
+      auditOutboxJob({
+        actor: toAuditActor(actor),
+        action: 'CHECKLIST_MODIFICATION_REQUESTED',
+        summaryAr: `طلب المركز تعديل بند «${titleAr}»: ${params.noteAr}`,
+        entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
+        entityId: updated._id,
         facultyId: updated.facultyId,
-        itemTitleAr: titleAr,
-        noteAr: params.noteAr,
-      }).catch(() => undefined);
+        beforeState: { status: CHECKLIST_STATUSES.WAITING_REVIEW },
+        afterState: { status: updated.status, reviewNoteAr: params.noteAr },
+        req,
+      }),
+    ];
+    if (updated.facultyId) {
+      modificationJobs.push({
+        kind: 'notify-checklist-modification',
+        payload: {
+          slotId: updated._id.toHexString(),
+          facultyId: updated.facultyId.toHexString(),
+          itemTitleAr: titleAr,
+          noteAr: params.noteAr,
+        },
+      });
     }
+    await enqueueOutboxJobs(modificationJobs);
 
     const [dto] = await mapSlotsToDto([updated.toObject()]);
     return dto;

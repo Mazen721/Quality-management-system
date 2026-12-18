@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Request, Response } from 'express';
 import {
   ipKeyGenerator,
@@ -71,7 +72,10 @@ export const authRateLimiter = createRateLimiter({
   skip: (req) => {
     if (isTestEnvironment()) return true;
     const path = (req.path || req.originalUrl || '').split('?')[0] ?? '';
-    return req.method === 'GET' && /(?:^|\/)me\/?$/.test(path);
+    if (req.method === 'GET' && /(?:^|\/)me\/?$/.test(path)) return true;
+    // Refresh has dedicated per-session + generous per-IP limiters; the
+    // broad per-IP bucket would choke a whole campus behind one NAT IP.
+    return req.method === 'POST' && /(?:^|\/)refresh\/?$/.test(path);
   },
 });
 
@@ -92,12 +96,53 @@ export const loginRateLimiter = createRateLimiter({
   },
 });
 
+/**
+ * Refresh bucket keyed by the session inside the refresh cookie (decoded,
+ * not verified — only used for bucketing; forged ids still face the
+ * generous per-IP cap below and fail auth). A university campus behind
+ * one NAT IP no longer shares a single 60/15min budget.
+ */
+export function refreshSessionKey(req: Request): string {
+  const cookieHeader = req.headers.cookie ?? '';
+  const match = /(?:^|;\s*)qms_refresh_token=([^;]+)/.exec(cookieHeader);
+  if (match?.[1]) {
+    try {
+      const payloadPart = decodeURIComponent(match[1]).split('.')[1];
+      if (payloadPart) {
+        const payload = JSON.parse(
+          Buffer.from(payloadPart, 'base64url').toString('utf8'),
+        ) as { sub?: unknown; sid?: unknown };
+        if (typeof payload.sub === 'string') {
+          const sid = typeof payload.sid === 'string' ? payload.sid : 'legacy';
+          const digest = createHash('sha256')
+            .update(`${payload.sub}:${sid}`)
+            .digest('hex')
+            .slice(0, 32);
+          return `refresh:session:${digest}`;
+        }
+      }
+    } catch {
+      // Malformed cookie: fall through to the IP bucket.
+    }
+  }
+  return `refresh:ip:${clientIpKey(req)}`;
+}
+
 export const refreshRateLimiter = createRateLimiter({
   windowMs: FIFTEEN_MINUTES_MS,
   limit: 60,
   messageAr:
     'تم تجاوز الحد المسموح لطلبات تجديد الجلسة؛ يرجى المحاولة لاحقاً.',
-  keyGenerator: (req) => `refresh:${clientIpKey(req)}`,
+  keyGenerator: refreshSessionKey,
+});
+
+/** Generous per-IP ceiling so forged session ids cannot evade limits. */
+export const refreshIpRateLimiter = createRateLimiter({
+  windowMs: FIFTEEN_MINUTES_MS,
+  limit: 3000,
+  messageAr:
+    'تم تجاوز الحد المسموح لطلبات تجديد الجلسة؛ يرجى المحاولة لاحقاً.',
+  keyGenerator: (req) => `refresh-ip:${clientIpKey(req)}`,
 });
 
 export const changePasswordRateLimiter = createRateLimiter({

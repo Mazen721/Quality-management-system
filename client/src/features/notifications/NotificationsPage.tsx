@@ -22,10 +22,12 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
 } from './notifications.api';
+import { resolveNotificationTarget } from './notification-target';
 
 export function NotificationsPage() {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(1);
+  const [legacyNoticeAr, setLegacyNoticeAr] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -61,7 +63,13 @@ export function NotificationsPage() {
     if (!item.isRead) {
       markReadMutation.mutate(item.id);
     }
-    navigate(item.actionPath);
+    const target = resolveNotificationTarget(item.actionPath);
+    if (target.kind === 'legacy') {
+      setLegacyNoticeAr(target.noticeAr);
+      return;
+    }
+    setLegacyNoticeAr(null);
+    navigate(target.path);
   }
 
   return (
@@ -124,6 +132,15 @@ export function NotificationsPage() {
           ) : null}
         </button>
       </div>
+
+      {legacyNoticeAr ? (
+        <div
+          role="alert"
+          className="rounded-[10px] border border-[#fcd34d] bg-[#fffbeb] px-4 py-3 text-sm font-bold text-[#92400e]"
+        >
+          {legacyNoticeAr}
+        </div>
+      ) : null}
 
       {listQuery.isLoading ? (
         <LoadingSkeleton variant="rows" count={4} />

@@ -25,7 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/form-fields';
 import { Input } from '@/components/ui/input';
 import { ConfirmActionModal } from '@/features/hierarchy/HierarchyModals';
-import { ApiClientError, apiRequest } from '@/lib/api-client';
+import { ApiClientError, apiRequest, fetchAllPages } from '@/lib/api-client';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { ResetPasswordModal, UserFormModal } from './UserFormModal';
 
@@ -51,8 +51,8 @@ export function UsersPage() {
   const facultiesQuery = useQuery({
     queryKey: ['faculties', 'all-for-users'],
     queryFn: async () => {
-      const res = await apiRequest<FacultyDto[]>('/faculties?limit=100');
-      return res.data;
+      const { items } = await fetchAllPages<FacultyDto>('/faculties');
+      return items;
     },
     refetchOnWindowFocus: false,
   });
@@ -66,7 +66,7 @@ export function UsersPage() {
       debouncedStatusFilter,
     ],
     queryFn: async () => {
-      const params = new URLSearchParams({ limit: '100' });
+      const params = new URLSearchParams();
       if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
       if (debouncedRoleFilter) params.set('role', debouncedRoleFilter);
       if (debouncedFacultyFilter) {
@@ -75,8 +75,11 @@ export function UsersPage() {
       if (debouncedStatusFilter !== 'all') {
         params.set('isActive', debouncedStatusFilter);
       }
-      const res = await apiRequest<UserDto[]>(`/users?${params.toString()}`);
-      return res.data;
+      const qs = params.toString();
+      const { items } = await fetchAllPages<UserDto>(
+        qs ? `/users?${qs}` : '/users',
+      );
+      return items;
     },
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: false,

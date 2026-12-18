@@ -443,7 +443,10 @@ export function TrainingCoursePage() {
         </p>
       ) : null}
       {actionErrorAr ? (
-        <p className="mt-4 rounded-[11px] border border-[#f3b8c6] bg-[#fff1f2] px-4 py-3 font-bold text-[#be123c]">
+        <p
+          role="alert"
+          className="fixed inset-x-4 bottom-24 z-50 mx-auto max-w-xl rounded-[11px] border border-[#f3b8c6] bg-[#fff1f2] px-4 py-3 font-bold text-[#be123c] shadow-modal lg:bottom-6"
+        >
           {actionErrorAr}
         </p>
       ) : null}

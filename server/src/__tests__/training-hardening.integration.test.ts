@@ -20,6 +20,7 @@ import type { TrainingListDto } from '@qms/shared';
 import { createApp } from '../app.js';
 import { FacultyModel } from '../modules/hierarchy/faculty.model.js';
 import { NotificationModel } from '../modules/notifications/notification.model.js';
+import { waitForOutboxIdle } from '../modules/outbox/outbox.service.js';
 import { UserModel } from '../modules/users/user.model.js';
 import type {
   DirectUploadAsset,
@@ -407,6 +408,7 @@ describe('training hardening: pagination, averages, URLs, upload auth', () => {
     expect(created.status).toBe(201);
     const courseId = created.body.data.id as string;
 
+    await waitForOutboxIdle();
     const engBefore = await NotificationModel.countDocuments({
       type: 'TRAINING_COURSE_PUBLISHED',
       recipientUserId: engManager._id,
@@ -429,6 +431,7 @@ describe('training hardening: pagination, averages, URLs, upload auth', () => {
         }),
       );
     expect(expanded.status).toBe(200);
+    await waitForOutboxIdle();
 
     expect(
       await NotificationModel.countDocuments({

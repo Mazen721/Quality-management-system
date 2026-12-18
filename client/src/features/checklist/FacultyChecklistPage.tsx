@@ -71,6 +71,8 @@ function SlotRow({
   slot,
   page,
   busySlotId,
+  uploadProgress,
+  onCancelUploadFile,
   isUploadTarget,
   uploadNote,
   onUploadClick,
@@ -83,6 +85,8 @@ function SlotRow({
   slot: ChecklistSlotDto;
   page: ChecklistFacultyPageDto;
   busySlotId: string | null;
+  uploadProgress: number | null;
+  onCancelUploadFile: () => void;
   isUploadTarget: boolean;
   uploadNote: string;
   onUploadClick: (slot: ChecklistSlotDto) => void;
@@ -96,6 +100,7 @@ function SlotRow({
   const [note, setNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [openErrorAr, setOpenErrorAr] = useState<string | null>(null);
   const versionsQuery = useQuery({
     queryKey: ['checklist-versions', slot.id],
     queryFn: () => fetchChecklistVersions(slot.id),
@@ -168,7 +173,17 @@ function SlotRow({
             <button
               type="button"
               className={cn(BTN_GHOST, 'flex-1 lg:flex-none')}
-              onClick={() => void openChecklistFile(slot.id)}
+              onClick={() => {
+                setOpenErrorAr(null);
+                openChecklistFile(slot.id).catch((err: unknown) =>
+                  setOpenErrorAr(
+                    errorMessageAr(
+                      err,
+                      'تعذر فتح الملف؛ تأكد من الإنترنت وحاول مرة أخرى.',
+                    ),
+                  ),
+                );
+              }}
             >
               عرض الملف
             </button>
@@ -230,6 +245,45 @@ function SlotRow({
           ) : null}
         </div>
       </div>
+
+      {busy && uploadProgress !== null ? (
+        <div className="mt-3 rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-extrabold text-navy">
+              جاري رفع الملف… {uploadProgress}%
+            </p>
+            <button
+              type="button"
+              className={BTN_REJECT}
+              onClick={onCancelUploadFile}
+            >
+              إلغاء الرفع
+            </button>
+          </div>
+          <div
+            role="progressbar"
+            aria-valuenow={uploadProgress}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="تقدم رفع الملف"
+            className="mt-2 h-2.5 overflow-hidden rounded-full bg-[#e2e8f0]"
+          >
+            <div
+              className="h-full rounded-full bg-gold transition-all"
+              style={{ width: `${uploadProgress}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {openErrorAr ? (
+        <p
+          role="alert"
+          className="mt-3 rounded-[10px] border border-[#f3b8c6] bg-[#fff1f2] px-3 py-2 text-sm font-bold text-[#be123c]"
+        >
+          {openErrorAr}
+        </p>
+      ) : null}
 
       {isUploadTarget ? (
         <div className="mt-3 rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
@@ -338,9 +392,18 @@ function SlotRow({
                 <li key={v.versionNumber}>
                   <button
                     type="button"
-                    onClick={() =>
-                      void openChecklistVersionFile(slot.id, v.versionNumber)
-                    }
+                    onClick={() => {
+                      setOpenErrorAr(null);
+                      openChecklistVersionFile(slot.id, v.versionNumber).catch(
+                        (err: unknown) =>
+                          setOpenErrorAr(
+                            errorMessageAr(
+                              err,
+                              'تعذر فتح هذا الإصدار؛ تأكد من الإنترنت وحاول مرة أخرى.',
+                            ),
+                          ),
+                      );
+                    }}
                     className="w-full rounded-[8px] px-2 py-1.5 text-start text-sm font-semibold text-navy hover:bg-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
                   >
                     الإصدار {v.versionNumber} — {v.originalFilename} ·{' '}
@@ -373,6 +436,8 @@ export function FacultyChecklistPage({
   );
   const [uploadNote, setUploadNote] = useState('');
   const [busySlotId, setBusySlotId] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [banner, setBanner] = useState<{
     kind: 'success' | 'error';
     textAr: string;
@@ -425,7 +490,15 @@ export function FacultyChecklistPage({
       slot: ChecklistSlotDto;
       file: File;
       noteAr?: string;
-    }) => uploadChecklistFile(slot.id, file, noteAr),
+    }) => {
+      const controller = new AbortController();
+      uploadAbortRef.current = controller;
+      setUploadProgress(0);
+      return uploadChecklistFile(slot.id, file, noteAr, {
+        signal: controller.signal,
+        onProgress: setUploadProgress,
+      });
+    },
     onMutate: ({ slot }) => setBusySlotId(slot.id),
     onSuccess: (updatedSlot, { slot }) => {
       applySlotToCache(updatedSlot);
@@ -447,7 +520,11 @@ export function FacultyChecklistPage({
         kind: 'error',
         textAr: errorMessageAr(err, 'تعذر رفع الملف، حاول مرة أخرى.'),
       }),
-    onSettled: () => setBusySlotId(null),
+    onSettled: () => {
+      setBusySlotId(null);
+      setUploadProgress(null);
+      uploadAbortRef.current = null;
+    },
   });
 
   const approveMutation = useMutation({
@@ -617,6 +694,10 @@ export function FacultyChecklistPage({
                 slot={slot}
                 page={page}
                 busySlotId={busySlotId}
+                uploadProgress={
+                  busySlotId === slot.id ? uploadProgress : null
+                }
+                onCancelUploadFile={() => uploadAbortRef.current?.abort()}
                 isUploadTarget={uploadTarget?.id === slot.id}
                 uploadNote={uploadNote}
                 onUploadClick={(target) => {

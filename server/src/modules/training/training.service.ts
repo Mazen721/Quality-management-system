@@ -43,9 +43,12 @@ import {
   buildPaginationMeta,
   type PaginationMeta,
 } from '../../utils/api-response.js';
-import { AuditService, toAuditActor } from '../audit/audit.service.js';
+import { toAuditActor } from '../audit/audit.service.js';
 import { FacultyModel } from '../hierarchy/faculty.model.js';
-import { NotificationsService } from '../notifications/notifications.service.js';
+import {
+  auditOutboxJob,
+  enqueueOutboxJobs,
+} from '../outbox/outbox.service.js';
 import { UserModel } from '../users/user.model.js';
 import {
   TrainingAttachmentModel,
@@ -404,7 +407,7 @@ async function auditCourse(params: {
   afterState?: Record<string, unknown> | null;
   req?: Request;
 }): Promise<void> {
-  await AuditService.record({
+  await enqueueOutboxJobs([auditOutboxJob({
     actor: toAuditActor(params.actor),
     action: params.action,
     summaryAr: params.summaryAr,
@@ -417,23 +420,28 @@ async function auditCourse(params: {
     beforeState: params.beforeState ?? null,
     afterState: params.afterState ?? null,
     req: params.req,
-  }).catch(() => undefined);
+  })]);
 }
 
 async function notifyPublished(
   actor: AuthenticatedActor,
   course: TrainingCourseRaw,
 ): Promise<void> {
-  await NotificationsService.notifyTrainingCoursePublished({
-    courseId: course._id,
-    titleAr: course.titleAr,
-    targetFacultyIds:
-      course.scope === TRAINING_SCOPES.UNIVERSITY
-        ? null
-        : course.targetFacultyIds,
-    creatorId: actor.id,
-    creatorIsCentre: isCentre(actor),
-  }).catch(() => undefined);
+  await enqueueOutboxJobs([
+    {
+      kind: 'notify-training-published',
+      payload: {
+        courseId: course._id.toHexString(),
+        titleAr: course.titleAr,
+        targetFacultyIds:
+          course.scope === TRAINING_SCOPES.UNIVERSITY
+            ? null
+            : course.targetFacultyIds.map((id) => id.toHexString()),
+        creatorId: actor.id,
+        creatorIsCentre: isCentre(actor),
+      },
+    },
+  ]);
 }
 
 export interface TrainingCourseListRow {
@@ -782,13 +790,20 @@ export class TrainingService {
         );
       }
       if (newlyTargetedIds.length > 0) {
-        await NotificationsService.notifyTrainingCoursePublished({
-          courseId: raw._id,
-          titleAr: raw.titleAr,
-          targetFacultyIds: newlyTargetedIds,
-          creatorId: actor.id,
-          creatorIsCentre: isCentre(actor),
-        }).catch(() => undefined);
+        await enqueueOutboxJobs([
+          {
+            kind: 'notify-training-published',
+            payload: {
+              courseId: raw._id.toHexString(),
+              titleAr: raw.titleAr,
+              targetFacultyIds: newlyTargetedIds.map((id) =>
+                id.toHexString(),
+              ),
+              creatorId: actor.id,
+              creatorIsCentre: isCentre(actor),
+            },
+          },
+        ]);
       }
     }
     return mapCourseToDto(actor, raw);

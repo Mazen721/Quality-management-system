@@ -11,7 +11,77 @@ import {
   ApiClientError,
   apiFetchBlob,
   apiRequest,
+  getAccessToken,
+  getApiBaseUrl,
 } from '@/lib/api-client';
+
+export interface UploadProgressOptions {
+  onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
+}
+
+/** XHR upload with real progress + cancellation (fetch cannot report it). */
+function uploadWithProgress(
+  url: string,
+  form: FormData,
+  options: UploadProgressOptions,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; bodyText: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    for (const [name, value] of Object.entries(headers)) {
+      xhr.setRequestHeader(name, value);
+    }
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && options.onProgress) {
+        options.onProgress(
+          Math.min(100, Math.round((event.loaded / event.total) * 100)),
+        );
+      }
+    };
+    const onAbort = () => xhr.abort();
+    if (options.signal) {
+      if (options.signal.aborted) {
+        reject(
+          new ApiClientError({
+            status: 0,
+            code: API_ERROR_CODES.INTERNAL_ERROR,
+            messageAr: 'تم إلغاء الرفع.',
+          }),
+        );
+        return;
+      }
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
+    xhr.onload = () => {
+      options.signal?.removeEventListener('abort', onAbort);
+      resolve({ status: xhr.status, bodyText: xhr.responseText });
+    };
+    xhr.onerror = () => {
+      options.signal?.removeEventListener('abort', onAbort);
+      reject(
+        new ApiClientError({
+          status: 0,
+          code: API_ERROR_CODES.INTERNAL_ERROR,
+          messageAr:
+            'تعذر الاتصال أثناء رفع الملف؛ تأكد من الإنترنت وحاول مرة أخرى.',
+        }),
+      );
+    };
+    xhr.onabort = () => {
+      options.signal?.removeEventListener('abort', onAbort);
+      reject(
+        new ApiClientError({
+          status: 0,
+          code: API_ERROR_CODES.INTERNAL_ERROR,
+          messageAr: 'تم إلغاء الرفع.',
+        }),
+      );
+    };
+    xhr.send(form);
+  });
+}
 
 export async function fetchChecklistHome(): Promise<ChecklistHomeDto> {
   const res = await apiRequest<ChecklistHomeDto>('/checklist/faculties');
@@ -36,6 +106,7 @@ async function uploadChecklistFileMultipart(
   slotId: string,
   file: File,
   noteAr?: string,
+  options: UploadProgressOptions = {},
 ): Promise<ChecklistSlotDto> {
   const form = new FormData();
   form.append('file', file);
@@ -43,11 +114,31 @@ async function uploadChecklistFileMultipart(
   if (normalizedNote) {
     form.append('noteAr', normalizedNote);
   }
-  const res = await apiRequest<ChecklistSlotDto>(
-    `/checklist/slots/${slotId}/upload`,
-    { method: 'POST', body: form },
+  const token = getAccessToken();
+  const { status, bodyText } = await uploadWithProgress(
+    `${getApiBaseUrl()}/checklist/slots/${slotId}/upload`,
+    form,
+    options,
+    token ? { Authorization: `Bearer ${token}` } : {},
   );
-  return res.data;
+  let json: {
+    data?: ChecklistSlotDto;
+    error?: { code: ApiClientError['code']; messageAr: string };
+  } = {};
+  try {
+    json = JSON.parse(bodyText) as typeof json;
+  } catch {
+    // handled below
+  }
+  if (status < 200 || status >= 300 || !json.data) {
+    throw new ApiClientError({
+      status,
+      code: json.error?.code ?? API_ERROR_CODES.INTERNAL_ERROR,
+      messageAr:
+        json.error?.messageAr ?? 'تعذر رفع الملف، يرجى المحاولة مرة أخرى.',
+    });
+  }
+  return json.data;
 }
 
 /**
@@ -63,6 +154,7 @@ export async function uploadChecklistFile(
   slotId: string,
   file: File,
   noteAr?: string,
+  options: UploadProgressOptions = {},
 ): Promise<ChecklistSlotDto> {
   const normalizedNote = normalizeNoteAr(noteAr);
   let intent: ChecklistDirectUploadIntentDto;
@@ -92,7 +184,7 @@ export async function uploadChecklistFile(
             'الملف أكبر من 4.5 ميجابايت، وCloudinary لسه مش مضبوط على السيرفر، فالرفع مش هيعدي دلوقتي. جرّب ملف أصغر، أو استنى لحد ما مفاتيح Cloudinary تتضاف.',
         });
       }
-      return uploadChecklistFileMultipart(slotId, file, normalizedNote);
+      return uploadChecklistFileMultipart(slotId, file, normalizedNote, options);
     }
     throw err;
   }
@@ -103,21 +195,12 @@ export async function uploadChecklistFile(
   }
   form.append('file', file);
 
-  let cloudinaryResponse: Response;
-  try {
-    cloudinaryResponse = await fetch(intent.uploadUrl, {
-      method: 'POST',
-      body: form,
-    });
-  } catch {
-    throw new ApiClientError({
-      status: 0,
-      code: API_ERROR_CODES.INTERNAL_ERROR,
-      messageAr:
-        'تعذر الاتصال بـ Cloudinary لرفع الملف؛ تأكد من الإنترنت وحاول مرة أخرى.',
-    });
-  }
-  if (!cloudinaryResponse.ok) {
+  const cloudinaryResponse = await uploadWithProgress(
+    intent.uploadUrl,
+    form,
+    options,
+  );
+  if (cloudinaryResponse.status < 200 || cloudinaryResponse.status >= 300) {
     throw new ApiClientError({
       status: cloudinaryResponse.status,
       code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,

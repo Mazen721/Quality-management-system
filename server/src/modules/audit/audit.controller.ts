@@ -19,6 +19,19 @@ export async function listAuditLogsController(
   }
 }
 
+export async function getAuditLogController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const entry = await AuditService.getAuditLog(req.params.id as string);
+    sendSuccess(res, entry, 200);
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function exportAuditLogsController(
   req: Request,
   res: Response,

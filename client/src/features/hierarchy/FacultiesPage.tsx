@@ -18,7 +18,7 @@ import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/form-fields';
 import { Input } from '@/components/ui/input';
-import { ApiClientError, apiRequest } from '@/lib/api-client';
+import { ApiClientError, apiRequest, fetchAllPages } from '@/lib/api-client';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { ConfirmActionModal, FacultyFormModal } from './HierarchyModals';
 
@@ -40,13 +40,16 @@ export function FacultiesPage() {
   const facultiesQuery = useQuery({
     queryKey: ['faculties', debouncedSearch, debouncedStatusFilter],
     queryFn: async () => {
-      const params = new URLSearchParams({ limit: '100' });
+      const params = new URLSearchParams();
       if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
       if (debouncedStatusFilter !== 'all') {
         params.set('isActive', debouncedStatusFilter);
       }
-      const res = await apiRequest<FacultyDto[]>(`/faculties?${params.toString()}`);
-      return res.data;
+      const qs = params.toString();
+      const { items } = await fetchAllPages<FacultyDto>(
+        qs ? `/faculties?${qs}` : '/faculties',
+      );
+      return items;
     },
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: false,

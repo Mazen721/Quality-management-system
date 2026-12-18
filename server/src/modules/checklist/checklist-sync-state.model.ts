@@ -13,6 +13,9 @@ const checklistSyncStateSchema = new Schema(
   {
     _id: { type: String, required: true },
     version: { type: Number, required: true },
+    // Hash of the checklist template content; derived automatically so a
+    // template change can never be hidden by forgetting a manual bump.
+    templateHash: { type: String, default: null },
   },
   {
     collection: 'checklist_sync_state',

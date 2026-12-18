@@ -17,6 +17,7 @@ import type { TrainingCourseDto, TrainingListDto } from '@qms/shared';
 import { createApp } from '../app.js';
 import { FacultyModel } from '../modules/hierarchy/faculty.model.js';
 import { NotificationModel } from '../modules/notifications/notification.model.js';
+import { waitForOutboxIdle } from '../modules/outbox/outbox.service.js';
 import { seedInstitutionalData, seedTrainingDemoData } from '../seeds/seed.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -156,6 +157,7 @@ describe('003 training: scope, visibility, draft/publish, evaluation, attachment
     expect(medList.courses.map((c) => c.titleAr)).toContain('دورة طب بس');
 
     // Publish notified targeted faculty managers, not the creator.
+    await waitForOutboxIdle();
     const notifications = await NotificationModel.find({
       type: 'TRAINING_COURSE_PUBLISHED',
     }).lean();

@@ -97,10 +97,11 @@ export function registerSessionExpiredHandler(handler: () => void): void {
 
 async function requestSessionRefresh(): Promise<RefreshOutcome> {
   try {
-    const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-    });
+    const response = await fetchWithTimeout(
+      `${API_BASE_URL}/auth/refresh`,
+      { method: 'POST', credentials: 'include' },
+      15_000,
+    );
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) {
         setAccessToken(null);
@@ -178,6 +179,56 @@ export function shouldRetryApiRequest(
 export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown;
   skipAuthRefresh?: boolean;
+  /** Abort after this long (default 30s; uploads get longer). */
+  timeoutMs?: number;
+}
+
+export const API_TIMEOUT_MESSAGE_AR =
+  'الطلب أخد وقت طويل والسيرفر ما ردش؛ تأكد من الإنترنت وحاول مرة أخرى.';
+
+/**
+ * fetch with a hard timeout so a slow/hung server never leaves the UI
+ * loading forever. Caller cancellation stays distinguishable.
+ */
+export async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const callerSignal = init.signal;
+  let timedOut = false;
+  const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort(callerSignal.reason);
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (timedOut) {
+      throw new ApiClientError({
+        status: 0,
+        code: API_ERROR_CODES.INTERNAL_ERROR,
+        messageAr: API_TIMEOUT_MESSAGE_AR,
+      });
+    }
+    if (callerSignal?.aborted) {
+      throw new ApiClientError({
+        status: 0,
+        code: API_ERROR_CODES.INTERNAL_ERROR,
+        messageAr: 'تم إلغاء الطلب.',
+      });
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
+  }
 }
 
 async function parseErrorResponse(response: Response): Promise<ApiClientError> {
@@ -206,8 +257,13 @@ export async function apiRequest<T>(
   path: string,
   options: ApiRequestOptions = {},
 ): Promise<ApiSuccessResponse<T>> {
-  const { body, headers: customHeaders, skipAuthRefresh = false, ...rest } =
-    options;
+  const {
+    body,
+    headers: customHeaders,
+    skipAuthRefresh = false,
+    timeoutMs,
+    ...rest
+  } = options;
 
   const headers = new Headers(customHeaders);
   const isFormData = body instanceof FormData;
@@ -230,7 +286,12 @@ export async function apiRequest<T>(
         : undefined,
   };
 
-  let response = await fetch(`${API_BASE_URL}${normalizedPath}`, requestInit);
+  const effectiveTimeoutMs = timeoutMs ?? (isFormData ? 180_000 : 30_000);
+  let response = await fetchWithTimeout(
+    `${API_BASE_URL}${normalizedPath}`,
+    requestInit,
+    effectiveTimeoutMs,
+  );
 
   if (
     response.status === 401 &&
@@ -241,10 +302,11 @@ export async function apiRequest<T>(
     const refresh = await refreshAccessToken();
     if (refresh.status === 'ok') {
       headers.set('Authorization', `Bearer ${refresh.accessToken}`);
-      response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
-        ...requestInit,
-        headers,
-      });
+      response = await fetchWithTimeout(
+        `${API_BASE_URL}${normalizedPath}`,
+        { ...requestInit, headers },
+        effectiveTimeoutMs,
+      );
     } else if (refresh.status === 'rejected') {
       sessionExpiredHandler?.();
     }
@@ -265,21 +327,21 @@ export async function apiFetchBlob(path: string): Promise<Blob> {
     headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
   }
 
-  let response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
-    method: 'GET',
-    headers,
-    credentials: 'include',
-  });
+  let response = await fetchWithTimeout(
+    `${API_BASE_URL}${normalizedPath}`,
+    { method: 'GET', headers, credentials: 'include' },
+    120_000,
+  );
 
   if (response.status === 401) {
     const refresh = await refreshAccessToken();
     if (refresh.status === 'ok') {
       headers.set('Authorization', `Bearer ${refresh.accessToken}`);
-      response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
-        method: 'GET',
-        headers,
-        credentials: 'include',
-      });
+      response = await fetchWithTimeout(
+        `${API_BASE_URL}${normalizedPath}`,
+        { method: 'GET', headers, credentials: 'include' },
+        120_000,
+      );
     } else if (refresh.status === 'rejected') {
       sessionExpiredHandler?.();
     }
@@ -290,4 +352,26 @@ export async function apiFetchBlob(path: string): Promise<Blob> {
   }
 
   return response.blob();
+}
+
+/**
+ * Fetch every page of a paginated list (100/page) so counts and dropdowns
+ * never silently drop rows past the first 100.
+ */
+export async function fetchAllPages<T>(
+  path: string,
+): Promise<{ items: T[]; total: number }> {
+  const separator = path.includes('?') ? '&' : '?';
+  const first = await apiRequest<T[]>(
+    `${path}${separator}page=1&limit=100`,
+  );
+  const items = [...first.data];
+  const totalPages = first.meta?.totalPages ?? 1;
+  for (let page = 2; page <= totalPages; page += 1) {
+    const next = await apiRequest<T[]>(
+      `${path}${separator}page=${page}&limit=100`,
+    );
+    items.push(...next.data);
+  }
+  return { items, total: first.meta?.total ?? items.length };
 }

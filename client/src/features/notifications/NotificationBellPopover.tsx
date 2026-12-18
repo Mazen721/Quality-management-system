@@ -16,6 +16,7 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
 } from './notifications.api';
+import { resolveNotificationTarget } from './notification-target';
 
 export function NotificationBellPopover({
   compact = false,
@@ -52,6 +53,7 @@ function NotificationBellPopoverContent({
   unreadCountQuery: NotificationUnreadCountQuery;
 }) {
   const [open, setOpen] = useState(false);
+  const [legacyNoticeAr, setLegacyNoticeAr] = useState<string | null>(null);
   const notificationsQuery = useNotificationPopoverQuery(open);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const queryClient = useQueryClient();
@@ -104,8 +106,14 @@ function NotificationBellPopoverContent({
     if (!item.isRead) {
       markReadMutation.mutate(item.id);
     }
+    const target = resolveNotificationTarget(item.actionPath);
+    if (target.kind === 'legacy') {
+      setLegacyNoticeAr(target.noticeAr);
+      return;
+    }
+    setLegacyNoticeAr(null);
     setOpen(false);
-    navigate(item.actionPath);
+    navigate(target.path);
   }
 
   return (
@@ -165,6 +173,14 @@ function NotificationBellPopoverContent({
             </Button>
           </div>
 
+          {legacyNoticeAr ? (
+            <div
+              role="alert"
+              className="border-b border-[#fcd34d] bg-[#fffbeb] px-4 py-3 text-sm font-bold text-[#92400e]"
+            >
+              {legacyNoticeAr}
+            </div>
+          ) : null}
           <div className="max-h-[360px] divide-y divide-[#e2e8f0] overflow-y-auto">
             {notificationsQuery.isLoading ||
             (open && notificationsQuery.isPending) ? (

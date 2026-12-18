@@ -21,6 +21,7 @@ import { reportsRouter } from './modules/reports/reports.routes.js';
 import { submissionsRouter } from './modules/submissions/submissions.routes.js';
 import { trainingRouter } from './modules/training/training.routes.js';
 import { usersRouter } from './modules/users/users.routes.js';
+import { maybeDrainOutbox } from './modules/outbox/outbox.service.js';
 import { sendError, sendSuccess } from './utils/api-response.js';
 import { API_ERROR_CODES } from '@qms/shared';
 
@@ -76,6 +77,13 @@ export function createApp(env: ServerEnv = loadEnv()): Express {
       return;
     }
     sendSuccess(res, { status: 'ready' });
+  });
+
+  // Opportunistic outbox drain: side effects queued by a previous
+  // (possibly frozen) serverless instance complete on later traffic.
+  app.use((_req, _res, next) => {
+    maybeDrainOutbox();
+    next();
   });
 
   const legacyRoutesEnabled =

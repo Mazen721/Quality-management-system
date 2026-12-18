@@ -151,6 +151,7 @@ const FACULTY_PAGE: ChecklistFacultyPageDto = {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('002 checklist client UI', () => {
@@ -217,7 +218,7 @@ describe('002 checklist client UI', () => {
       },
     };
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.includes('/checklist/faculties/')) {
         const slots = pageWithUpload.slots.map((item) =>
@@ -240,8 +241,23 @@ describe('002 checklist client UI', () => {
           501,
         );
       }
-      if (url.endsWith('/upload')) {
-        uploadForm = init?.body as FormData;
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    // Multipart upload goes through XHR (progress + cancel).
+    class FakeXHR {
+      upload: { onprogress: ((e: ProgressEvent) => void) | null } = {
+        onprogress: null,
+      };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      status = 201;
+      responseText = '';
+      open(): void {}
+      setRequestHeader(): void {}
+      send(body: FormData): void {
+        uploadForm = body;
         uploadedSlot = slot({
           id: '65f0000000000000000000b4',
           itemKey: 'unit-manager-selection',
@@ -260,10 +276,17 @@ describe('002 checklist client UI', () => {
             uploadNoteAr: 'نسخة أولى للمراجعة',
           },
         });
-        return jsonResponse({ success: true, data: uploadedSlot }, 201);
+        this.responseText = JSON.stringify({
+          success: true,
+          data: uploadedSlot,
+        });
+        queueMicrotask(() => this.onload?.());
       }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
+      abort(): void {
+        this.onabort?.();
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXHR);
 
     renderPage(
       <FacultyChecklistPage facultyId="65f0000000000000000000a2" />,

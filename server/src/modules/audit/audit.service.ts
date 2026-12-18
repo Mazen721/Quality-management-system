@@ -1,6 +1,7 @@
 import type { Request } from 'express';
 import mongoose, { type Types } from 'mongoose';
 import {
+  API_ERROR_CODES,
   POLYMORPHIC_ENTITY_LABELS_AR,
   USER_ROLE_LABELS_AR,
   type AuditLogDto,
@@ -13,6 +14,7 @@ import {
   buildPaginationMeta,
   type PaginationMeta,
 } from '../../utils/api-response.js';
+import { AppError } from '../../utils/app-error.js';
 import { escapeRegex } from '../../utils/regex.js';
 import { ExcelReportBuilder } from '../reports/excel-report.builder.js';
 import { PdfReportRenderer } from '../reports/pdf-report.renderer.js';
@@ -185,6 +187,9 @@ export interface RecordAuditParams {
   beforeState?: Record<string, unknown> | null;
   afterState?: Record<string, unknown> | null;
   req?: Request;
+  // Pre-extracted request metadata (outbox jobs run after the response,
+  // when the original request object may no longer exist).
+  requestMeta?: { ipAddress: string; userAgent: string };
 }
 
 function extractRequestMeta(req?: Request): {
@@ -204,7 +209,8 @@ function extractRequestMeta(req?: Request): {
 
 export class AuditService {
   static async record(params: RecordAuditParams): Promise<void> {
-    const { ipAddress, userAgent } = extractRequestMeta(params.req);
+    const { ipAddress, userAgent } =
+      params.requestMeta ?? extractRequestMeta(params.req);
 
     await AuditLogModel.create({
       actorId: params.actor.id ?? null,
@@ -246,6 +252,25 @@ export class AuditService {
       items: docs.map(mapAuditLogToDto),
       meta: buildPaginationMeta(page, limit, total),
     };
+  }
+
+  static async getAuditLog(id: string): Promise<AuditLogDto> {
+    if (!mongoose.isValidObjectId(id)) {
+      throw new AppError({
+        statusCode: 404,
+        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+        messageAr: 'قيد سجل التدقيق المطلوب غير موجود.',
+      });
+    }
+    const doc = await AuditLogModel.findById(id).lean<AuditLogRaw>();
+    if (!doc) {
+      throw new AppError({
+        statusCode: 404,
+        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+        messageAr: 'قيد سجل التدقيق المطلوب غير موجود.',
+      });
+    }
+    return mapAuditLogToDto(doc);
   }
 
   static async exportAuditLogs(

@@ -4,6 +4,7 @@ import { DirectionProvider } from '@radix-ui/react-direction';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
+import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { shouldRetryApiRequest } from './lib/api-client';
 import './styles/globals.css';
 
@@ -27,7 +28,9 @@ createRoot(rootElement).render(
     <DirectionProvider dir="rtl">
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
-          <App />
+          <ErrorBoundary>
+            <App />
+          </ErrorBoundary>
         </BrowserRouter>
       </QueryClientProvider>
     </DirectionProvider>

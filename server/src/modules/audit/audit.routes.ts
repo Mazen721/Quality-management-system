@@ -10,6 +10,7 @@ import { requireRoles } from '../../middlewares/rbac.middleware.js';
 import { validateRequest } from '../../middlewares/validateRequest.js';
 import {
   exportAuditLogsController,
+  getAuditLogController,
   listAuditLogsController,
 } from './audit.controller.js';
 
@@ -25,6 +26,7 @@ auditRouter.get(
   listAuditLogsController,
 );
 
+auditRouter.get('/:id', getAuditLogController);
 auditRouter.get(
   '/export/:format',
   exportRateLimiter,

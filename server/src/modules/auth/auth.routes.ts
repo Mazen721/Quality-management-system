@@ -9,6 +9,7 @@ import {
   authRateLimiter,
   changePasswordRateLimiter,
   loginRateLimiter,
+  refreshIpRateLimiter,
   refreshRateLimiter,
 } from '../../middlewares/rateLimiter.js';
 import { validateRequest } from '../../middlewares/validateRequest.js';
@@ -35,7 +36,12 @@ authRouter.post(
   validateRequest({ body: loginSchema }),
   loginController,
 );
-authRouter.post('/refresh', refreshRateLimiter, refreshController);
+authRouter.post(
+  '/refresh',
+  refreshIpRateLimiter,
+  refreshRateLimiter,
+  refreshController,
+);
 authRouter.post('/logout', authenticateJwt, logoutController);
 authRouter.get('/me', authenticateJwt, meController);
 authRouter.patch(
