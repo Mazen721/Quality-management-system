@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import type { Types } from 'mongoose';
 import {
   API_ERROR_CODES,
   POLYMORPHIC_ENTITY_TYPES,
@@ -17,6 +18,7 @@ import { buildScopeFilter } from '../../middlewares/rbac.middleware.js';
 import { buildPaginationMeta, type PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
 import { escapeRegex } from '../../utils/regex.js';
+import { hasReferencingDocument } from '../../utils/reference-guard.js';
 import { AuditService, toAuditActor } from '../audit/audit.service.js';
 import {
   ensureChecklistSlotsForFaculty,
@@ -86,6 +88,63 @@ function mapProgramToDto(doc: ProgramRaw | ProgramDocument): ProgramDto {
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt.toISOString(),
   };
+}
+
+const FACULTY_DELETE_BLOCKED_MESSAGE =
+  'لا يمكن حذف الكلية لوجود برامج أو مستخدمين أو تسليمات مرتبطة بها؛ يرجى تعطيل الكلية بدلاً من الحذف.';
+const PROGRAM_DELETE_BLOCKED_MESSAGE =
+  'لا يمكن حذف البرنامج الأكاديمي لوجود أحداث أو تسليمات مرتبطة به؛ يرجى تعطيل البرنامج بدلاً من الحذف.';
+
+/**
+ * Run the same reference checks as the model delete guard BEFORE deleting
+ * empty auto-created slots, so a blocked 409 delete never partially mutates.
+ */
+async function assertFacultyHasNoReferences(
+  facultyId: Types.ObjectId,
+): Promise<void> {
+  const checks: Array<Record<string, unknown>> = [
+    { facultyId },
+    { facultyId },
+    { targetFacultyId: facultyId },
+    { facultyId },
+    { facultyId, currentVersionId: { $ne: null } },
+  ];
+  const collections = [
+    'programs',
+    'users',
+    'events',
+    'submissions',
+    'checklist_slots',
+  ];
+  for (let i = 0; i < collections.length; i += 1) {
+    if (await hasReferencingDocument(collections[i], checks[i])) {
+      throw new AppError({
+        statusCode: 409,
+        code: API_ERROR_CODES.ENTITY_HAS_HISTORY,
+        messageAr: FACULTY_DELETE_BLOCKED_MESSAGE,
+      });
+    }
+  }
+}
+
+async function assertProgramHasNoReferences(
+  programId: Types.ObjectId,
+): Promise<void> {
+  const checks: Array<Record<string, unknown>> = [
+    { targetProgramId: programId },
+    { programId },
+    { programId, currentVersionId: { $ne: null } },
+  ];
+  const collections = ['events', 'submissions', 'checklist_slots'];
+  for (let i = 0; i < collections.length; i += 1) {
+    if (await hasReferencingDocument(collections[i], checks[i])) {
+      throw new AppError({
+        statusCode: 409,
+        code: API_ERROR_CODES.ENTITY_HAS_HISTORY,
+        messageAr: PROGRAM_DELETE_BLOCKED_MESSAGE,
+      });
+    }
+  }
 }
 
 export class HierarchyService {
@@ -224,6 +283,7 @@ export class HierarchyService {
     }
 
     const beforeDto = mapFacultyToDto(faculty);
+    await assertFacultyHasNoReferences(faculty._id);
     await prepareChecklistSlotsForDeletion({ facultyId: faculty._id });
     await FacultyModel.findOneAndDelete({ _id: faculty._id });
 
@@ -392,8 +452,10 @@ export class HierarchyService {
     }
 
     const beforeDto = mapProgramToDto(program);
+    await assertProgramHasNoReferences(program._id);
     await prepareChecklistSlotsForDeletion({ programId: program._id });
     await ProgramModel.findOneAndDelete({ _id: program._id });
+    await ensureChecklistSlotsForFaculty(program.facultyId);
 
     await AuditService.record({
       actor: toAuditActor(actor),

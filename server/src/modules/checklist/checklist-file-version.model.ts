@@ -97,6 +97,11 @@ function rejectMutation(): never {
   throw new ImmutableChecklistVersionError();
 }
 
+checklistFileVersionSchema.pre('save', function () {
+  if (!this.isNew) {
+    rejectMutation();
+  }
+});
 checklistFileVersionSchema.pre(
   ['updateOne', 'deleteOne'],
   { document: true, query: true },

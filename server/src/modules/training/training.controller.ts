@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import type { NextFunction, Request, Response } from 'express';
 import {
   API_ERROR_CODES,
@@ -25,8 +26,9 @@ export class TrainingController {
   ): Promise<void> {
     try {
       const actor = getAuthenticatedActor(req);
-      const query = req.query as unknown as TrainingListQuery;
-      sendSuccess(res, await TrainingService.listCourses(actor, query.filter));
+      const query = (req.validatedQuery ?? req.query) as TrainingListQuery;
+      const result = await TrainingService.listCourses(actor, query);
+      sendSuccess(res, result.data, 200, result.meta);
     } catch (err) {
       next(err);
     }
@@ -179,6 +181,7 @@ export class TrainingController {
     res: Response,
     next: NextFunction,
   ): Promise<void> {
+    const tempPath = req.file?.path;
     try {
       const actor = getAuthenticatedActor(req);
       const parsed = trainingAttachmentFieldsSchema.safeParse(req.body ?? {});
@@ -198,7 +201,7 @@ export class TrainingController {
           courseId: String(req.params.courseId),
           kind: parsed.data.kind,
           file: {
-            buffer: req.file!.buffer,
+            path: tempPath,
             originalname: req.file!.originalname,
           },
           req,
@@ -207,6 +210,10 @@ export class TrainingController {
       );
     } catch (err) {
       next(err);
+    } finally {
+      if (tempPath) {
+        await fs.rm(tempPath, { force: true }).catch(() => undefined);
+      }
     }
   }
 

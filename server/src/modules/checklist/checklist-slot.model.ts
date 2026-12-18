@@ -50,6 +50,12 @@ const checklistSlotSchema = new Schema(
       ref: 'ChecklistFileVersion',
       default: null,
     },
+    /** Version that was explicitly approved by the centre (null until approval). */
+    approvedVersionId: {
+      type: Schema.Types.ObjectId,
+      ref: 'ChecklistFileVersion',
+      default: null,
+    },
     reviewNoteAr: {
       type: String,
       trim: true,
@@ -75,6 +81,13 @@ checklistSlotSchema.index(
   { unique: true },
 );
 checklistSlotSchema.index({ facultyId: 1, isActive: 1, sortOrder: 1 });
+checklistSlotSchema.index({
+  facultyId: 1,
+  isActive: 1,
+  countedInPercentage: 1,
+  status: 1,
+});
+checklistSlotSchema.index({ facultyId: 1, itemKey: 1, programId: 1, isActive: 1 });
 checklistSlotSchema.index({ programId: 1 });
 
 export type ChecklistSlotRaw = InferSchemaType<typeof checklistSlotSchema> & {

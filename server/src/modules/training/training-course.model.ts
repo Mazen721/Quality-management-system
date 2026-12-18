@@ -61,7 +61,10 @@ const trainingCourseSchema = new Schema(
 );
 
 trainingCourseSchema.index({ status: 1, startsAt: 1 });
+trainingCourseSchema.index({ status: 1, scope: 1, startsAt: 1 });
+trainingCourseSchema.index({ status: 1, targetFacultyIds: 1, startsAt: 1 });
 trainingCourseSchema.index({ targetFacultyIds: 1, status: 1 });
+trainingCourseSchema.index({ createdById: 1, status: 1, startsAt: 1 });
 trainingCourseSchema.index({ createdById: 1, status: 1 });
 
 export type TrainingCourseRaw = InferSchemaType<typeof trainingCourseSchema> & {

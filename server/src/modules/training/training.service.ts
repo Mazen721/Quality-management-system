@@ -1,4 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import type { Request, Response } from 'express';
 import { fileTypeFromBuffer } from 'file-type';
 import mongoose, { type Types } from 'mongoose';
@@ -25,6 +29,7 @@ import {
   type TrainingEvaluationSummaryDto,
   type TrainingListDto,
   type TrainingListFilter,
+  type TrainingListQuery,
   type UpdateTrainingCourseInput,
 } from '@qms/shared';
 import type { AuthenticatedActor } from '../../middlewares/auth.middleware.js';
@@ -34,6 +39,10 @@ import {
 } from '../../providers/storage/storage.provider.js';
 import { validateUploadedFileBuffer } from '../../providers/storage/file-validator.js';
 import { AppError } from '../../utils/app-error.js';
+import {
+  buildPaginationMeta,
+  type PaginationMeta,
+} from '../../utils/api-response.js';
 import { AuditService, toAuditActor } from '../audit/audit.service.js';
 import { FacultyModel } from '../hierarchy/faculty.model.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
@@ -240,6 +249,32 @@ async function userNamesById(
   return new Map(users.map((u) => [u._id.toHexString(), u.fullNameAr]));
 }
 
+async function loadTargetableFaculties(
+  actor: AuthenticatedActor,
+): Promise<TrainingListDto['permissions']['targetableFaculties']> {
+  if (isCentre(actor)) {
+    const faculties = await FacultyModel.find({ isActive: true })
+      .sort({ nameAr: 1 })
+      .select('_id nameAr')
+      .lean<Array<{ _id: Types.ObjectId; nameAr: string }>>();
+    return faculties.map((f) => ({
+      facultyId: f._id.toHexString(),
+      facultyNameAr: f.nameAr,
+    }));
+  }
+  if (isFacultyManager(actor) && actor.facultyObjectId) {
+    const names = await facultyNamesById([actor.facultyObjectId]);
+    return [
+      {
+        facultyId: actor.facultyObjectId.toHexString(),
+        facultyNameAr:
+          names.get(actor.facultyObjectId.toHexString()) ?? 'كليتي',
+      },
+    ];
+  }
+  return [];
+}
+
 export function summarizeEvaluations(
   evaluations: readonly Pick<
     TrainingEvaluationRaw,
@@ -401,86 +436,205 @@ async function notifyPublished(
   }).catch(() => undefined);
 }
 
+export interface TrainingCourseListRow {
+  _id: Types.ObjectId;
+  titleAr: string;
+  lecturerNameAr: string;
+  placeAr: string | null;
+  startsAt: Date;
+  audience: TrainingCourseRaw['audience'];
+  scope: TrainingCourseRaw['scope'];
+  targetFacultyIds: Types.ObjectId[];
+  status: TrainingCourseRaw['status'];
+  createdById: Types.ObjectId;
+}
+
 export class TrainingService {
   static async listCourses(
     actor: AuthenticatedActor,
-    filter: TrainingListFilter,
-  ): Promise<TrainingListDto> {
+    query: TrainingListQuery | TrainingListFilter,
+  ): Promise<{ data: TrainingListDto; meta: PaginationMeta }> {
     assertTrainingRole(actor);
 
-    const visibility: Record<string, unknown>[] = [
-      { status: TRAINING_COURSE_STATUSES.PUBLISHED },
-      { createdById: actor.objectId },
-    ];
-    if (isCentre(actor)) {
-      visibility.push({ status: TRAINING_COURSE_STATUSES.DRAFT });
-    }
-    const courses = await TrainingCourseModel.find({ $or: visibility })
-      .sort({ startsAt: 1 })
-      .lean<TrainingCourseRaw[]>();
+    const normalized: TrainingListQuery =
+      typeof query === 'string'
+        ? { filter: query, page: 1, limit: 20 }
+        : query;
+    const page = normalized.page ?? 1;
+    const limit = normalized.limit ?? 20;
+    const filter = normalized.filter ?? 'ALL';
+    const now = new Date();
 
-    const now = Date.now();
-    const visible = courses.filter((course) => {
-      if (!canViewCourse(actor, course)) return false;
-      switch (filter) {
-        case 'UPCOMING':
-          return (
-            course.status === TRAINING_COURSE_STATUSES.PUBLISHED &&
-            course.startsAt.getTime() >= now
-          );
-        case 'PAST':
-          return (
-            course.status === TRAINING_COURSE_STATUSES.PUBLISHED &&
-            course.startsAt.getTime() < now
-          );
-        case 'MY_DRAFTS':
-          return (
-            course.status === TRAINING_COURSE_STATUSES.DRAFT &&
-            course.createdById.equals(actor.objectId)
-          );
-        default:
-          return true;
+    let visibilityCondition: Record<string, unknown> | null = null;
+    if (!isCentre(actor)) {
+      if (actor.role === USER_ROLES.REVIEWER) {
+        visibilityCondition = {
+          $or: [
+            { status: TRAINING_COURSE_STATUSES.PUBLISHED },
+            {
+              status: TRAINING_COURSE_STATUSES.DRAFT,
+              createdById: actor.objectId,
+            },
+          ],
+        };
+      } else {
+        const publishedScopes: Record<string, unknown>[] = [
+          { scope: TRAINING_SCOPES.UNIVERSITY },
+        ];
+        if (actor.facultyObjectId) {
+          publishedScopes.push({
+            targetFacultyIds: actor.facultyObjectId,
+          });
+        }
+        visibilityCondition = {
+          $or: [
+            {
+              status: TRAINING_COURSE_STATUSES.PUBLISHED,
+              $or: publishedScopes,
+            },
+            {
+              status: TRAINING_COURSE_STATUSES.DRAFT,
+              createdById: actor.objectId,
+            },
+          ],
+        };
       }
-    });
-    // Upcoming first (nearest), then past (most recent), drafts last.
-    visible.sort((a, b) => {
-      const rank = (c: TrainingCourseRaw) =>
-        c.status === TRAINING_COURSE_STATUSES.DRAFT
-          ? 2
-          : c.startsAt.getTime() >= now
-            ? 0
-            : 1;
-      const byRank = rank(a) - rank(b);
-      if (byRank !== 0) return byRank;
-      return rank(a) === 1
-        ? b.startsAt.getTime() - a.startsAt.getTime()
-        : a.startsAt.getTime() - b.startsAt.getTime();
-    });
-
-    const courseIds = visible.map((c) => c._id);
-    const [evaluations, attachmentCounts, facultyNames, creatorNames] =
-      await Promise.all([
-        TrainingEvaluationModel.find({ courseId: { $in: courseIds } })
-          .select('courseId overallRating')
-          .lean<Array<Pick<TrainingEvaluationRaw, 'courseId' | 'overallRating'>>>(),
-        TrainingAttachmentModel.aggregate<{ _id: Types.ObjectId; count: number }>([
-          { $match: { courseId: { $in: courseIds } } },
-          { $group: { _id: '$courseId', count: { $sum: 1 } } },
-        ]),
-        facultyNamesById(visible.flatMap((c) => c.targetFacultyIds)),
-        userNamesById(visible.map((c) => c.createdById)),
-      ]);
-    const evalByCourse = new Map<string, number[]>();
-    for (const e of evaluations) {
-      const key = e.courseId.toHexString();
-      evalByCourse.set(key, [...(evalByCourse.get(key) ?? []), e.overallRating]);
     }
+
+    let filterCondition: Record<string, unknown> | null;
+    if (filter === 'UPCOMING') {
+      filterCondition = {
+        status: TRAINING_COURSE_STATUSES.PUBLISHED,
+        startsAt: { $gte: now },
+      };
+    } else if (filter === 'PAST') {
+      filterCondition = {
+        status: TRAINING_COURSE_STATUSES.PUBLISHED,
+        startsAt: { $lt: now },
+      };
+    } else if (filter === 'MY_DRAFTS') {
+      filterCondition = {
+        status: TRAINING_COURSE_STATUSES.DRAFT,
+        createdById: actor.objectId,
+      };
+    } else {
+      filterCondition = null;
+    }
+
+    const conditions: Record<string, unknown>[] = [];
+    if (visibilityCondition) conditions.push(visibilityCondition);
+    if (filterCondition) conditions.push(filterCondition);
+    const match: Record<string, unknown> =
+      conditions.length === 0
+        ? {}
+        : conditions.length === 1
+          ? conditions[0]
+          : { $and: conditions };
+
+    const skip = (page - 1) * limit;
+    const [courseRows, total] = await Promise.all([
+      TrainingCourseModel.aggregate<TrainingCourseListRow>([
+        { $match: match },
+        {
+          $addFields: {
+            _sortRank: {
+              $switch: {
+                branches: [
+                  {
+                    case: {
+                      $eq: ['$status', TRAINING_COURSE_STATUSES.DRAFT],
+                    },
+                    then: 2,
+                  },
+                  { case: { $gte: ['$startsAt', now] }, then: 0 },
+                ],
+                default: 1,
+              },
+            },
+            _sortTime: {
+              $switch: {
+                branches: [
+                  {
+                    case: {
+                      $and: [
+                        {
+                          $ne: ['$status', TRAINING_COURSE_STATUSES.DRAFT],
+                        },
+                        { $lt: ['$startsAt', now] },
+                      ],
+                    },
+                    then: { $subtract: [0, { $toLong: '$startsAt' }] },
+                  },
+                ],
+                default: { $toLong: '$startsAt' },
+              },
+            },
+          },
+        },
+        { $sort: { _sortRank: 1, _sortTime: 1, _id: 1 } },
+        { $skip: skip },
+        { $limit: limit },
+        {
+          $project: {
+            _id: 1,
+            titleAr: 1,
+            lecturerNameAr: 1,
+            placeAr: 1,
+            startsAt: 1,
+            audience: 1,
+            scope: 1,
+            targetFacultyIds: 1,
+            status: 1,
+            createdById: 1,
+          },
+        },
+      ]),
+      TrainingCourseModel.countDocuments(match),
+    ]);
+
+    const courseIds = courseRows.map((c) => c._id);
+    const [
+      evalGroups,
+      attachmentGroups,
+      facultyNamesFinal,
+      creatorNamesFinal,
+      targetableFaculties,
+    ] = await Promise.all([
+      TrainingEvaluationModel.aggregate<{
+        _id: Types.ObjectId;
+        count: number;
+        average: number;
+      }>([
+        { $match: { courseId: { $in: courseIds } } },
+        {
+          $group: {
+            _id: '$courseId',
+            count: { $sum: 1 },
+            average: { $avg: '$overallRating' },
+          },
+        },
+      ]),
+      TrainingAttachmentModel.aggregate<{
+        _id: Types.ObjectId;
+        count: number;
+      }>([
+        { $match: { courseId: { $in: courseIds } } },
+        { $group: { _id: '$courseId', count: { $sum: 1 } } },
+      ]),
+      facultyNamesById(courseRows.flatMap((c) => c.targetFacultyIds)),
+      userNamesById(courseRows.map((c) => c.createdById)),
+      loadTargetableFaculties(actor),
+    ]);
+
+    const evalByCourse = new Map(
+      evalGroups.map((row) => [row._id.toHexString(), row]),
+    );
     const attachmentsByCourse = new Map(
-      attachmentCounts.map((row) => [row._id.toHexString(), row.count]),
+      attachmentGroups.map((row) => [row._id.toHexString(), row.count]),
     );
 
-    const items: TrainingCourseListItemDto[] = visible.map((course) => {
-      const ratings = evalByCourse.get(course._id.toHexString()) ?? [];
+    const items: TrainingCourseListItemDto[] = courseRows.map((course) => {
+      const stats = evalByCourse.get(course._id.toHexString());
       return {
         id: course._id.toHexString(),
         titleAr: course.titleAr,
@@ -490,53 +644,32 @@ export class TrainingService {
         audience: course.audience,
         scope: course.scope,
         targetFacultyNamesAr: course.targetFacultyIds.map(
-          (id) => facultyNames.get(id.toHexString()) ?? 'كلية',
+          (id) => facultyNamesFinal.get(id.toHexString()) ?? 'كلية',
         ),
         status: course.status,
         createdByNameAr:
-          creatorNames.get(course.createdById.toHexString()) ?? null,
+          creatorNamesFinal.get(course.createdById.toHexString()) ?? null,
         isMine: course.createdById.equals(actor.objectId),
-        evaluatorsCount: ratings.length,
+        evaluatorsCount: stats?.count ?? 0,
         overallAverage:
-          ratings.length === 0
+          !stats || stats.count === 0
             ? null
-            : Math.round(
-                (ratings.reduce((a, b) => a + b, 0) / ratings.length) * 10,
-              ) / 10,
+            : Math.round(stats.average * 10) / 10,
         attachmentsCount:
           attachmentsByCourse.get(course._id.toHexString()) ?? 0,
       };
     });
 
-    let targetableFaculties: TrainingListDto['permissions']['targetableFaculties'] =
-      [];
-    if (isCentre(actor)) {
-      const faculties = await FacultyModel.find({ isActive: true })
-        .sort({ nameAr: 1 })
-        .select('_id nameAr')
-        .lean<Array<{ _id: Types.ObjectId; nameAr: string }>>();
-      targetableFaculties = faculties.map((f) => ({
-        facultyId: f._id.toHexString(),
-        facultyNameAr: f.nameAr,
-      }));
-    } else if (isFacultyManager(actor) && actor.facultyObjectId) {
-      const names = await facultyNamesById([actor.facultyObjectId]);
-      targetableFaculties = [
-        {
-          facultyId: actor.facultyObjectId.toHexString(),
-          facultyNameAr:
-            names.get(actor.facultyObjectId.toHexString()) ?? 'كليتي',
-        },
-      ];
-    }
-
     return {
-      courses: items,
-      permissions: {
-        canCreate: isCentre(actor) || isFacultyManager(actor),
-        targetableFaculties,
-        canTargetUniversity: isCentre(actor),
+      data: {
+        courses: items,
+        permissions: {
+          canCreate: isCentre(actor) || isFacultyManager(actor),
+          targetableFaculties,
+          canTargetUniversity: isCentre(actor),
+        },
       },
+      meta: buildPaginationMeta(page, limit, total),
     };
   }
 
@@ -604,6 +737,11 @@ export class TrainingService {
       throw forbidden('تعديل الدورة للي أنشأها وللمركز بس.');
     }
     const target = await resolveTargetScope(actor, input);
+    const previousScope = course.scope;
+    const previousTargetIds = course.targetFacultyIds.map((id) =>
+      id.toHexString(),
+    );
+    const wasPublished = course.status === TRAINING_COURSE_STATUSES.PUBLISHED;
     course.titleAr = input.titleAr;
     course.descriptionAr = input.descriptionAr ?? null;
     course.lecturerNameAr = input.lecturerNameAr;
@@ -624,6 +762,35 @@ export class TrainingService {
       afterState: { status: raw.status, scope: raw.scope },
       req,
     });
+    if (
+      wasPublished &&
+      raw.status === TRAINING_COURSE_STATUSES.PUBLISHED &&
+      previousScope !== TRAINING_SCOPES.UNIVERSITY
+    ) {
+      const previousSet = new Set(previousTargetIds);
+      let newlyTargetedIds: Types.ObjectId[];
+      if (raw.scope === TRAINING_SCOPES.UNIVERSITY) {
+        const activeFaculties = await FacultyModel.find({ isActive: true })
+          .select('_id')
+          .lean<Array<{ _id: Types.ObjectId }>>();
+        newlyTargetedIds = activeFaculties
+          .map((f) => f._id)
+          .filter((id) => !previousSet.has(id.toHexString()));
+      } else {
+        newlyTargetedIds = raw.targetFacultyIds.filter(
+          (id) => !previousSet.has(id.toHexString()),
+        );
+      }
+      if (newlyTargetedIds.length > 0) {
+        await NotificationsService.notifyTrainingCoursePublished({
+          courseId: raw._id,
+          titleAr: raw.titleAr,
+          targetFacultyIds: newlyTargetedIds,
+          creatorId: actor.id,
+          creatorIsCentre: isCentre(actor),
+        }).catch(() => undefined);
+      }
+    }
     return mapCourseToDto(actor, raw);
   }
 
@@ -898,6 +1065,90 @@ async function validateTrainingFileBytes(params: {
   };
 }
 
+async function readTrainingFilePrefix(
+  filePath: string,
+  maxBytes: number,
+): Promise<Buffer> {
+  const handle = await fs.open(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(maxBytes);
+    const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function validateTrainingFileFromPath(params: {
+  kind: TrainingAttachmentKind;
+  filePath: string;
+  originalFilename: string;
+}): Promise<ValidatedTrainingFile> {
+  const info = await fs.stat(params.filePath);
+  if (info.size === 0) {
+    throw fileConstraint('الملف المرفق فارغ ولا يحتوي على بيانات.');
+  }
+  const declared = validateDeclaredTrainingFile({
+    kind: params.kind,
+    originalFilename: params.originalFilename,
+    byteSize: info.size,
+  });
+  if (params.kind === TRAINING_ATTACHMENT_KINDS.PHOTO) {
+    const prefix = await readTrainingFilePrefix(params.filePath, 64 * 1024);
+    const detected = await fileTypeFromBuffer(prefix);
+    const detectedExt = detected?.ext === 'jpeg' ? 'jpg' : detected?.ext;
+    if (!detectedExt || detectedExt !== declared.extension) {
+      throw fileConstraint(
+        'تعذر التحقق من صيغة الصورة الفعلية؛ الصور المسموحة JPG أو PNG أو WEBP، ولازم الامتداد يطابق الصيغة الحقيقية.',
+      );
+    }
+    return declared;
+  }
+  const buffer = await fs.readFile(params.filePath);
+  return validateTrainingFileBytes({
+    kind: params.kind,
+    buffer,
+    originalFilename: params.originalFilename,
+  });
+}
+
+async function streamToTempFile(
+  stream: AsyncIterable<Buffer | string>,
+  hash: ReturnType<typeof createHash>,
+): Promise<{ filePath: string; byteSize: number }> {
+  const filePath = path.join(
+    os.tmpdir(),
+    `qms-training-direct-${randomUUID()}`,
+  );
+  const handle = await fs.open(filePath, 'wx');
+  let byteSize = 0;
+  try {
+    for await (const chunk of stream) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      byteSize += buf.byteLength;
+      hash.update(buf);
+      let offset = 0;
+      while (offset < buf.byteLength) {
+        const { bytesWritten } = await handle.write(
+          buf,
+          offset,
+          buf.byteLength - offset,
+        );
+        if (bytesWritten <= 0) {
+          throw new Error('Failed to write temporary upload file.');
+        }
+        offset += bytesWritten;
+      }
+    }
+  } catch (err) {
+    await handle.close().catch(() => undefined);
+    await fs.rm(filePath, { force: true }).catch(() => undefined);
+    throw err;
+  }
+  await handle.close();
+  return { filePath, byteSize };
+}
+
 async function assertCanUploadAttachment(
   actor: AuthenticatedActor,
   courseId: string,
@@ -907,6 +1158,14 @@ async function assertCanUploadAttachment(
     throw forbidden('رفع مرفقات الدورة للي أنشأها وللمركز بس.');
   }
   return course;
+}
+
+/** Shared pre-multer authorization guard for attachment upload routes. */
+export async function authorizeTrainingCourseUpload(
+  actor: AuthenticatedActor,
+  courseId: string,
+): Promise<void> {
+  await assertCanUploadAttachment(actor, courseId);
 }
 
 async function registerAttachment(params: {
@@ -919,21 +1178,28 @@ async function registerAttachment(params: {
   sha256Checksum: string;
   storageProviderName: 'LOCAL' | 'S3' | 'CLOUDINARY';
   storageKey: string;
+  deleteStoredObject?: () => Promise<void>;
   req: Request;
 }): Promise<TrainingCourseDto> {
-  const attachment = await TrainingAttachmentModel.create({
-    courseId: params.course._id,
-    kind: params.kind,
-    originalFilename: normalizeUploadedFilename(params.originalFilename),
-    fileFormat: params.validated.fileFormat,
-    mimeType: params.validated.mimeType,
-    byteSize: params.byteSize,
-    sha256Checksum: params.sha256Checksum,
-    storageProvider: params.storageProviderName,
-    storageKey: params.storageKey,
-    uploadedById: params.actor.objectId,
-  });
-  void attachment;
+  try {
+    await TrainingAttachmentModel.create({
+      courseId: params.course._id,
+      kind: params.kind,
+      originalFilename: normalizeUploadedFilename(params.originalFilename),
+      fileFormat: params.validated.fileFormat,
+      mimeType: params.validated.mimeType,
+      byteSize: params.byteSize,
+      sha256Checksum: params.sha256Checksum,
+      storageProvider: params.storageProviderName,
+      storageKey: params.storageKey,
+      uploadedById: params.actor.objectId,
+    });
+  } catch (err) {
+    if (params.deleteStoredObject) {
+      await params.deleteStoredObject().catch(() => undefined);
+    }
+    throw err;
+  }
   await auditCourse({
     actor: params.actor,
     action: 'TRAINING_ATTACHMENT_UPLOADED',
@@ -949,21 +1215,39 @@ export class TrainingAttachmentService {
     actor: AuthenticatedActor;
     courseId: string;
     kind: TrainingAttachmentKind;
-    file: { buffer: Buffer; originalname: string };
+    file: { path?: string; buffer?: Buffer; originalname: string };
     req: Request;
   }): Promise<TrainingCourseDto> {
     const course = await assertCanUploadAttachment(
       params.actor,
       params.courseId,
     );
-    const validated = await validateTrainingFileBytes({
-      kind: params.kind,
-      buffer: params.file.buffer,
-      originalFilename: params.file.originalname,
-    });
     const storage = getStorageProvider();
-    const logicalKey = `training/${course._id.toHexString()}/${randomUUID()}.${validated.extension}`;
-    const put = await storage.putBuffer(logicalKey, params.file.buffer);
+    let validated: ValidatedTrainingFile;
+    let put: { byteSize: number; sha256Checksum: string; storageKey?: string };
+    let logicalKey: string;
+    if (params.file.path) {
+      validated = await validateTrainingFileFromPath({
+        kind: params.kind,
+        filePath: params.file.path,
+        originalFilename: params.file.originalname,
+      });
+      logicalKey = `training/${course._id.toHexString()}/${randomUUID()}.${validated.extension}`;
+      put = await storage.putStream(
+        logicalKey,
+        createReadStream(params.file.path),
+      );
+    } else {
+      const buffer = params.file.buffer ?? Buffer.alloc(0);
+      validated = await validateTrainingFileBytes({
+        kind: params.kind,
+        buffer,
+        originalFilename: params.file.originalname,
+      });
+      logicalKey = `training/${course._id.toHexString()}/${randomUUID()}.${validated.extension}`;
+      put = await storage.putBuffer(logicalKey, buffer);
+    }
+    const storageKey = put.storageKey ?? logicalKey;
     return registerAttachment({
       actor: params.actor,
       course,
@@ -973,7 +1257,8 @@ export class TrainingAttachmentService {
       byteSize: put.byteSize,
       sha256Checksum: put.sha256Checksum,
       storageProviderName: storage.providerName,
-      storageKey: put.storageKey ?? logicalKey,
+      storageKey,
+      deleteStoredObject: () => storage.deleteObject(storageKey),
       req: params.req,
     });
   }
@@ -1067,52 +1352,60 @@ export class TrainingAttachmentService {
     }
 
     const hash = createHash('sha256');
-    const chunks: Buffer[] = [];
-    let streamedBytes = 0;
+    let tempPath: string | undefined;
     try {
-      for await (const chunk of storage.openReadStream(asset.storageKey)) {
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        streamedBytes += buf.byteLength;
-        hash.update(buf);
-        chunks.push(buf);
+      let streamed: { filePath: string; byteSize: number };
+      try {
+        streamed = await streamToTempFile(
+          storage.openReadStream(asset.storageKey),
+          hash,
+        );
+        tempPath = streamed.filePath;
+      } catch {
+        await deleteAsset();
+        throw new AppError({
+          statusCode: 502,
+          code: API_ERROR_CODES.INTERNAL_ERROR,
+          messageAr:
+            'تعذر التحقق من الملف على Cloudinary بعد الرفع؛ لو الملف PDF تأكد من تفعيل Allow delivery of PDF and ZIP في إعدادات Cloudinary ثم أعد الرفع.',
+        });
       }
-    } catch {
-      await deleteAsset();
-      throw new AppError({
-        statusCode: 502,
-        code: API_ERROR_CODES.INTERNAL_ERROR,
-        messageAr:
-          'تعذر التحقق من الملف على Cloudinary بعد الرفع؛ لو الملف PDF تأكد من تفعيل Allow delivery of PDF and ZIP في إعدادات Cloudinary ثم أعد الرفع.',
-      });
-    }
-    if (streamedBytes !== asset.byteSize) {
-      await deleteAsset();
-      throw fileConstraint('حجم الملف على Cloudinary غير مكتمل؛ أعد الرفع مرة أخرى.');
-    }
-    let validated: ValidatedTrainingFile;
-    try {
-      validated = await validateTrainingFileBytes({
-        kind: input.kind,
-        buffer: Buffer.concat(chunks),
-        originalFilename: input.originalFilename,
-      });
-    } catch (err) {
-      await deleteAsset();
-      throw err;
-    }
+      if (streamed.byteSize !== asset.byteSize) {
+        await deleteAsset();
+        throw fileConstraint(
+          'حجم الملف على Cloudinary غير مكتمل؛ أعد الرفع مرة أخرى.',
+        );
+      }
+      let validated: ValidatedTrainingFile;
+      try {
+        validated = await validateTrainingFileFromPath({
+          kind: input.kind,
+          filePath: tempPath,
+          originalFilename: input.originalFilename,
+        });
+      } catch (err) {
+        await deleteAsset();
+        throw err;
+      }
 
-    return registerAttachment({
-      actor,
-      course,
-      kind: input.kind,
-      originalFilename: input.originalFilename,
-      validated,
-      byteSize: streamedBytes,
-      sha256Checksum: hash.digest('hex'),
-      storageProviderName: storage.providerName,
-      storageKey: asset.storageKey,
-      req,
-    });
+      return await registerAttachment({
+        actor,
+        course,
+        kind: input.kind,
+        originalFilename: input.originalFilename,
+        validated,
+        byteSize: streamed.byteSize,
+        sha256Checksum: hash.digest('hex'),
+        storageProviderName: storage.providerName,
+        storageKey: asset.storageKey,
+        deleteStoredObject: () => storage.deleteObject(asset.storageKey),
+        req,
+      });
+    } finally {
+      if (tempPath) {
+        await fs.rm(tempPath, { force: true }).catch(() => undefined);
+      }
+    }
   }
 
   private static async loadAttachment(
@@ -1151,11 +1444,6 @@ export class TrainingAttachmentService {
     if (!storage.createSignedDownloadUrl) {
       return { url: null, expiresAt: null };
     }
-    if (!(await storage.exists(attachment.storageKey))) {
-      throw notFound(
-        'المرفق غير متاح حاليًا على وحدة التخزين؛ لو النشر لسه من غير Cloudinary فالملفات المؤقتة ممكن تضيع مع إعادة النشر.',
-      );
-    }
     const signed = await storage.createSignedDownloadUrl(
       attachment.storageKey,
     );
@@ -1176,6 +1464,15 @@ export class TrainingAttachmentService {
       params.attachmentId,
     );
     const storage = getStorageProviderByName(attachment.storageProvider);
+    if (storage.createSignedDownloadUrl) {
+      const signed = await storage.createSignedDownloadUrl(
+        attachment.storageKey,
+      );
+      if (signed) {
+        params.res.redirect(302, signed.url);
+        return;
+      }
+    }
     if (!(await storage.exists(attachment.storageKey))) {
       throw notFound(
         'المرفق غير متاح حاليًا على وحدة التخزين؛ لو النشر لسه من غير Cloudinary فالملفات المؤقتة ممكن تضيع مع إعادة النشر.',

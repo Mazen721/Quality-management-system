@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import type { NextFunction, Request, Response } from 'express';
 import {
   checklistUploadFieldsSchema,
@@ -49,6 +50,7 @@ export class ChecklistController {
     res: Response,
     next: NextFunction,
   ): Promise<void> {
+    const tempPath = req.file?.path;
     try {
       const actor = getAuthenticatedActor(req);
       const parsed = checklistUploadFieldsSchema.safeParse(req.body ?? {});
@@ -65,7 +67,7 @@ export class ChecklistController {
         actor,
         slotId: String(req.params.slotId),
         file: {
-          buffer: req.file!.buffer,
+          path: tempPath,
           originalname: req.file!.originalname,
         },
         noteAr: parsed.data.noteAr ?? null,
@@ -74,6 +76,10 @@ export class ChecklistController {
       sendSuccess(res, dto, 201);
     } catch (err) {
       next(err);
+    } finally {
+      if (tempPath) {
+        await fs.rm(tempPath, { force: true }).catch(() => undefined);
+      }
     }
   }
 
@@ -132,6 +138,8 @@ export class ChecklistController {
         await ChecklistService.approveSlot({
           actor,
           slotId: String(req.params.slotId),
+          expectedVersionId:
+            (res.locals['expectedVersionId'] as string | undefined) ?? null,
           req,
         }),
       );
@@ -154,6 +162,8 @@ export class ChecklistController {
           actor,
           slotId: String(req.params.slotId),
           noteAr: body.noteAr,
+          expectedVersionId:
+            (res.locals['expectedVersionId'] as string | undefined) ?? null,
           req,
         }),
       );
@@ -207,6 +217,44 @@ export class ChecklistController {
       await ChecklistService.downloadCurrentFile({
         actor,
         slotId: String(req.params.slotId),
+        res,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async versionFileUrl(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      sendSuccess(
+        res,
+        await ChecklistService.getVersionFileUrl({
+          actor,
+          slotId: String(req.params.slotId),
+          versionNumber: Number(req.params.versionNumber),
+        }),
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async downloadVersion(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      await ChecklistService.downloadVersionFile({
+        actor,
+        slotId: String(req.params.slotId),
+        versionNumber: Number(req.params.versionNumber),
         res,
       });
     } catch (err) {

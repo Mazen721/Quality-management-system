@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import fs from 'node:fs/promises';
 import type { Request, Response } from 'express';
-import type { Types } from 'mongoose';
+import mongoose, { type Types } from 'mongoose';
 import {
   ALLOWED_FILE_FORMATS,
   API_ERROR_CODES,
@@ -41,7 +43,6 @@ import {
   type ProgramRaw,
 } from '../hierarchy/program.model.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
-import { UserModel } from '../users/user.model.js';
 import {
   ChecklistFileVersionModel,
   type ChecklistFileVersionRaw,
@@ -51,15 +52,18 @@ import {
   type ChecklistSlotDocument,
   type ChecklistSlotRaw,
 } from './checklist-slot.model.js';
+import { ChecklistSyncStateModel } from './checklist-sync-state.model.js';
 
 /**
- * 002-simplify-checklist service.
+ * 002-simplify service.
  *
- * Sync is lazy + idempotent: every checklist read first upserts any missing
- * slots ($setOnInsert only, so files/statuses are never wiped or duplicated),
- * and hierarchy create/update calls the same sync. An existing deployment
- * therefore self-heals on first visit after upgrade — no migration step.
+ * Reads never lazily mutate slots. A tiny persisted sync-state row tells reads
+ * whether a one-time bootstrap is needed after upgrade; hierarchy writes sync
+ * the affected faculty immediately with a single unordered bulkWrite.
  */
+
+const CHECKLIST_SYNC_VERSION = 1;
+const CHECKLIST_SYNC_STATE_ID = 'slots';
 
 interface SlotSeed {
   facultyId: Types.ObjectId | null;
@@ -131,52 +135,71 @@ function buildFacultySlotSeeds(
   return seeds;
 }
 
-async function upsertSlotSeed(seed: SlotSeed): Promise<void> {
-  await ChecklistSlotModel.updateOne(
-    { facultyId: seed.facultyId, itemKey: seed.itemKey, subKey: seed.subKey },
-    {
-      $setOnInsert: {
+async function upsertSlotSeeds(seeds: readonly SlotSeed[]): Promise<void> {
+  if (seeds.length === 0) return;
+  const operations = seeds.map((seed) => ({
+    updateOne: {
+      filter: {
         facultyId: seed.facultyId,
-        programId: seed.programId,
         itemKey: seed.itemKey,
         subKey: seed.subKey,
-        groupNumber: seed.groupNumber,
-        fileKind: seed.fileKind,
-        countedInPercentage: seed.countedInPercentage,
-        status: CHECKLIST_STATUSES.MISSING,
-        currentVersionId: null,
-        reviewNoteAr: null,
-        reviewNoteAt: null,
-        reviewNoteById: null,
-        lastUploadedAt: null,
       },
-      // Keep labels/order current (e.g. program renamed) without ever
-      // touching status, files, or notes.
-      $set: {
-        titleAr: seed.titleAr,
-        groupTitleAr: seed.groupTitleAr,
-        sortOrder: seed.sortOrder,
-        isActive: true,
+      update: {
+        $setOnInsert: {
+          facultyId: seed.facultyId,
+          programId: seed.programId,
+          itemKey: seed.itemKey,
+          subKey: seed.subKey,
+          groupNumber: seed.groupNumber,
+          fileKind: seed.fileKind,
+          countedInPercentage: seed.countedInPercentage,
+          status: CHECKLIST_STATUSES.MISSING,
+          currentVersionId: null,
+          approvedVersionId: null,
+          reviewNoteAr: null,
+          reviewNoteAt: null,
+          reviewNoteById: null,
+          lastUploadedAt: null,
+        },
+        // Keep labels/order current (e.g. program renamed) without ever
+        // touching status, files, or notes.
+        $set: {
+          titleAr: seed.titleAr,
+          groupTitleAr: seed.groupTitleAr,
+          sortOrder: seed.sortOrder,
+          isActive: true,
+        },
       },
+      upsert: true,
     },
+  }));
+  await ChecklistSlotModel.bulkWrite(operations, { ordered: false });
+}
+
+async function markChecklistSyncComplete(): Promise<void> {
+  await ChecklistSyncStateModel.updateOne(
+    { _id: CHECKLIST_SYNC_STATE_ID },
+    { $set: { version: CHECKLIST_SYNC_VERSION } },
     { upsert: true },
   );
 }
 
 export async function ensureUniversityPlanSlot(): Promise<void> {
   const item = CHECKLIST_TEMPLATE[0];
-  await upsertSlotSeed({
-    facultyId: null,
-    programId: null,
-    itemKey: item.itemKey,
-    subKey: '',
-    groupNumber: item.groupNumber,
-    groupTitleAr: item.titleAr,
-    titleAr: item.titleAr,
-    sortOrder: item.groupNumber * 100,
-    fileKind: 'document',
-    countedInPercentage: false,
-  });
+  await upsertSlotSeeds([
+    {
+      facultyId: null,
+      programId: null,
+      itemKey: item.itemKey,
+      subKey: '',
+      groupNumber: item.groupNumber,
+      groupTitleAr: item.titleAr,
+      titleAr: item.titleAr,
+      sortOrder: item.groupNumber * 100,
+      fileKind: 'document',
+      countedInPercentage: false,
+    },
+  ]);
 }
 
 export async function ensureChecklistSlotsForFaculty(
@@ -186,9 +209,7 @@ export async function ensureChecklistSlotsForFaculty(
     .sort({ nameAr: 1 })
     .lean<ProgramRaw[]>();
   const seeds = buildFacultySlotSeeds(facultyId, programs);
-  for (const seed of seeds) {
-    await upsertSlotSeed(seed);
-  }
+  await upsertSlotSeeds(seeds);
   // Slots of deactivated/removed programs: hide + uncount, keep file/status
   // so reactivation restores them exactly as they were.
   const activeProgramIds = programs.map((p) => p._id);
@@ -211,6 +232,40 @@ export async function ensureAllChecklistSlots(): Promise<void> {
   for (const faculty of faculties) {
     await ensureChecklistSlotsForFaculty(faculty._id);
   }
+  await markChecklistSyncComplete();
+}
+
+let checklistBootstrapInFlight: Promise<void> | null = null;
+
+/**
+ * Lightweight read-path guard: one tiny read in steady state, zero writes.
+ * Only runs the one-time bootstrap when the sync version is absent/stale.
+ */
+export async function ensureChecklistBootstrap(): Promise<void> {
+  const state = await ChecklistSyncStateModel.findById(CHECKLIST_SYNC_STATE_ID)
+    .select('version')
+    .lean<{ version: number } | null>();
+  if (state?.version === CHECKLIST_SYNC_VERSION) {
+    return;
+  }
+  if (!checklistBootstrapInFlight) {
+    checklistBootstrapInFlight = (async () => {
+      try {
+        const current = await ChecklistSyncStateModel.findById(
+          CHECKLIST_SYNC_STATE_ID,
+        )
+          .select('version')
+          .lean<{ version: number } | null>();
+        if (current?.version === CHECKLIST_SYNC_VERSION) {
+          return;
+        }
+        await ensureAllChecklistSlots();
+      } finally {
+        checklistBootstrapInFlight = null;
+      }
+    })();
+  }
+  await checklistBootstrapInFlight;
 }
 
 /**
@@ -315,6 +370,13 @@ function assertCanViewFaculty(
 async function loadFacultyOr404(
   facultyId: string,
 ): Promise<FacultyRaw & { _id: Types.ObjectId }> {
+  if (!mongoose.isValidObjectId(facultyId)) {
+    throw new AppError({
+      statusCode: 404,
+      code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+      messageAr: 'الكلية المطلوبة غير موجودة.',
+    });
+  }
   const faculty = await FacultyModel.findById(facultyId).lean<
     FacultyRaw & { _id: Types.ObjectId }
   >();
@@ -329,6 +391,13 @@ async function loadFacultyOr404(
 }
 
 async function loadSlotOr404(slotId: string): Promise<ChecklistSlotDocument> {
+  if (!mongoose.isValidObjectId(slotId)) {
+    throw new AppError({
+      statusCode: 404,
+      code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+      messageAr: 'البند المطلوب غير موجود في ملف الكلية.',
+    });
+  }
   const slot = await ChecklistSlotModel.findById(slotId);
   if (!slot || !slot.isActive) {
     throw new AppError({
@@ -340,6 +409,53 @@ async function loadSlotOr404(slotId: string): Promise<ChecklistSlotDocument> {
   return slot;
 }
 
+async function assertFacultyActiveForSlotMutation(
+  slot: Pick<ChecklistSlotRaw, 'facultyId'>,
+): Promise<void> {
+  if (!slot.facultyId) return;
+  const faculty = await FacultyModel.findById(slot.facultyId)
+    .select('isActive')
+    .lean<{ _id: Types.ObjectId; isActive: boolean }>();
+  if (!faculty) {
+    throw new AppError({
+      statusCode: 404,
+      code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+      messageAr: 'الكلية المطلوبة غير موجودة.',
+    });
+  }
+  if (!faculty.isActive) {
+    throw new AppError({
+      statusCode: 409,
+      code: API_ERROR_CODES.STATE_CONFLICT,
+      messageAr:
+        'الكلية موقوفة حاليًا؛ لا يمكن تعديل ملف الكلية أو اعتماد بنوده إلا بعد إعادة تفعيلها.',
+    });
+  }
+}
+
+interface UploaderSummary {
+  _id: Types.ObjectId;
+  fullNameAr: string;
+}
+
+type VersionWithUploader = Omit<ChecklistFileVersionRaw, 'uploadedById'> & {
+  uploadedById: Types.ObjectId | UploaderSummary | null;
+};
+
+function populatedUploaderName(
+  value: Types.ObjectId | UploaderSummary | null,
+): string | null {
+  if (
+    value &&
+    typeof value === 'object' &&
+    'fullNameAr' in value &&
+    typeof value.fullNameAr === 'string'
+  ) {
+    return value.fullNameAr;
+  }
+  return null;
+}
+
 async function mapSlotsToDto(
   slots: readonly ChecklistSlotRaw[],
 ): Promise<ChecklistSlotDto[]> {
@@ -347,23 +463,14 @@ async function mapSlotsToDto(
     .map((s) => s.currentVersionId)
     .filter((id): id is Types.ObjectId => Boolean(id));
   const versions = versionIds.length
-    ? await ChecklistFileVersionModel.find({ _id: { $in: versionIds } }).lean<
-        ChecklistFileVersionRaw[]
-      >()
+    ? await ChecklistFileVersionModel.find({ _id: { $in: versionIds } })
+        .select(
+          'versionNumber originalFilename fileFormat byteSize createdAt uploadNoteAr uploadedById',
+        )
+        .populate('uploadedById', 'fullNameAr')
+        .lean<VersionWithUploader[]>()
     : [];
   const versionById = new Map(versions.map((v) => [v._id.toHexString(), v]));
-
-  const uploaderIds = [
-    ...new Set(versions.map((v) => v.uploadedById.toHexString())),
-  ];
-  const uploaders = uploaderIds.length
-    ? await UserModel.find({ _id: { $in: uploaderIds } })
-        .select('_id fullNameAr')
-        .lean<Array<{ _id: Types.ObjectId; fullNameAr: string }>>()
-    : [];
-  const uploaderName = new Map(
-    uploaders.map((u) => [u._id.toHexString(), u.fullNameAr]),
-  );
 
   return slots.map((slot) => {
     const version = slot.currentVersionId
@@ -386,13 +493,13 @@ async function mapSlotsToDto(
       status: slot.status as ChecklistSlotDto['status'],
       currentVersion: version
         ? {
+            id: version._id.toHexString(),
             versionNumber: version.versionNumber,
             originalFilename: version.originalFilename,
             fileFormat: version.fileFormat as ChecklistFileFormat,
             byteSize: version.byteSize,
             uploadedAt: version.createdAt.toISOString(),
-            uploadedByNameAr:
-              uploaderName.get(version.uploadedById.toHexString()) ?? null,
+            uploadedByNameAr: populatedUploaderName(version.uploadedById),
             uploadNoteAr: version.uploadNoteAr ?? null,
           }
         : null,
@@ -476,6 +583,56 @@ async function validateChecklistFile(params: {
 }
 
 
+async function readFilePrefix(
+  filePath: string,
+  maxBytes: number,
+): Promise<Buffer> {
+  const handle = await fs.open(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(maxBytes);
+    const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function validateChecklistFileFromPath(params: {
+  slot: ChecklistSlotRaw;
+  filePath: string;
+  originalFilename: string;
+}): Promise<{
+  fileFormat: ChecklistFileFormat;
+  extension: string;
+  mimeType: string;
+}> {
+  const info = await fs.stat(params.filePath);
+  const actualByteSize = info.size;
+  if (params.slot.fileKind === 'video') {
+    const prefix = await readFilePrefix(params.filePath, 64 * 1024);
+    return validateChecklistFile({
+      slot: params.slot,
+      buffer: prefix,
+      originalFilename: params.originalFilename,
+      actualByteSize,
+    });
+  }
+  const maxDocBytes = CHECKLIST_DOCUMENT_MAX_MB * 1024 * 1024;
+  if (actualByteSize > maxDocBytes) {
+    throw new AppError({
+      statusCode: 400,
+      code: API_ERROR_CODES.FILE_CONSTRAINT_VIOLATION,
+      messageAr: `حجم الملف يتجاوز الحد الأقصى المسموح (${CHECKLIST_DOCUMENT_MAX_MB} ميجابايت).`,
+    });
+  }
+  const buffer = await fs.readFile(params.filePath);
+  return validateChecklistFile({
+    slot: params.slot,
+    buffer,
+    originalFilename: params.originalFilename,
+  });
+}
+
 function assertCanUploadToSlot(
   actor: AuthenticatedActor,
   slot: ChecklistSlotDocument,
@@ -501,6 +658,33 @@ function assertCanUploadToSlot(
     }
   }
   return isUniversityPlan;
+}
+
+/**
+ * Shared pre-multer authorization guard for upload + direct-upload routes so
+ * unauthorized users never get as far as parsing a 100 MB upload body.
+ */
+export async function authorizeChecklistSlotUpload(
+  actor: AuthenticatedActor,
+  slotId: string,
+): Promise<void> {
+  const slot = await loadSlotOr404(slotId);
+  assertCanUploadToSlot(actor, slot);
+  await assertFacultyActiveForSlotMutation(slot);
+}
+
+function parseExpectedVersionId(
+  raw: string | null | undefined,
+): Types.ObjectId | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (!mongoose.isValidObjectId(raw)) {
+    throw new AppError({
+      statusCode: 400,
+      code: API_ERROR_CODES.VALIDATION_ERROR,
+      messageAr: 'رقم إصدار البند المرسل غير صالح.',
+    });
+  }
+  return new mongoose.Types.ObjectId(raw);
 }
 
 const DOCUMENT_FORMAT_BY_EXTENSION: Record<
@@ -624,21 +808,40 @@ async function finalizeChecklistUpload(params: {
   }
 
   const beforeStatus = slot.status;
-  slot.currentVersionId = version._id;
-  slot.lastUploadedAt = new Date();
+  const uploadedAt = new Date();
+  const slotUpdate: Record<string, unknown> = {
+    currentVersionId: version._id,
+    lastUploadedAt: uploadedAt,
+    approvedVersionId: null,
+  };
   if (!isUniversityPlan) {
     // Any (re-)upload — including replacing an approved file — goes back
-    // to waiting for the centre's review.
-    slot.status = CHECKLIST_STATUSES.WAITING_REVIEW;
+    // to waiting for the centre's review, with no stale review state.
+    slotUpdate.status = CHECKLIST_STATUSES.WAITING_REVIEW;
+    slotUpdate.reviewNoteAr = null;
+    slotUpdate.reviewNoteAt = null;
+    slotUpdate.reviewNoteById = null;
   }
-  await slot.save();
+  const updatedSlot = await ChecklistSlotModel.findByIdAndUpdate(
+    slot._id,
+    { $set: slotUpdate },
+    { returnDocument: 'after' },
+  );
+  if (!updatedSlot) {
+    await params.deleteStoredObject().catch(() => undefined);
+    throw new AppError({
+      statusCode: 404,
+      code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+      messageAr: 'البند المطلوب غير موجود في ملف الكلية.',
+    });
+  }
 
-  const faculty = slot.facultyId
-    ? await FacultyModel.findById(slot.facultyId)
+  const faculty = updatedSlot.facultyId
+    ? await FacultyModel.findById(updatedSlot.facultyId)
         .select('nameAr')
         .lean<{ nameAr: string }>()
     : null;
-  const titleAr = slotDisplayTitle(slot.toObject());
+  const titleAr = slotDisplayTitle(updatedSlot.toObject());
 
   await AuditService.record({
     actor: toAuditActor(actor),
@@ -649,25 +852,162 @@ async function finalizeChecklistUpload(params: {
       ? `رفع المركز الخطة الاستراتيجية للجامعة (إصدار ${versionNumber}).`
       : `رفعت ${faculty?.nameAr ?? 'الكلية'} ملف «${titleAr}» (إصدار ${versionNumber}).`,
     entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
-    entityId: slot._id,
-    facultyId: slot.facultyId,
+    entityId: updatedSlot._id,
+    facultyId: updatedSlot.facultyId,
     beforeState: { status: beforeStatus },
-    afterState: { status: slot.status, versionNumber },
+    afterState: { status: updatedSlot.status, versionNumber },
     req,
   });
 
-  if (!isUniversityPlan && slot.facultyId) {
+  if (!isUniversityPlan && updatedSlot.facultyId) {
     await NotificationsService.notifyChecklistUploaded({
-      slotId: slot._id,
-      facultyId: slot.facultyId,
+      slotId: updatedSlot._id,
+      facultyId: updatedSlot.facultyId,
       facultyNameAr: faculty?.nameAr ?? 'الكلية',
       itemTitleAr: titleAr,
       versionNumber,
     }).catch(() => undefined);
   }
 
-  const [dto] = await mapSlotsToDto([slot.toObject()]);
+  const [dto] = await mapSlotsToDto([updatedSlot.toObject()]);
   return dto;
+}
+
+type StoredChecklistVersion = ChecklistFileVersionRaw & {
+  storageKey: string;
+};
+
+function assertCanViewSlot(actor: AuthenticatedActor, slot: ChecklistSlotRaw): void {
+  if (slot.facultyId) {
+    assertCanViewFaculty(actor, slot.facultyId);
+  } else if (
+    actor.role !== USER_ROLES.CENTER_ADMIN &&
+    actor.role !== USER_ROLES.REVIEWER &&
+    actor.role !== USER_ROLES.FACULTY_UNIT_DIRECTOR
+  ) {
+    throw forbidden('عرض الخطة الاستراتيجية للجامعة متاح للمركز والكليات.');
+  }
+}
+
+async function resolveReadableSlot(
+  actor: AuthenticatedActor,
+  slotId: string,
+): Promise<ChecklistSlotDocument> {
+  const slot = await loadSlotOr404(slotId);
+  assertCanViewSlot(actor, slot);
+  return slot;
+}
+
+async function loadCurrentVersionOr404(
+  slot: ChecklistSlotDocument,
+): Promise<StoredChecklistVersion> {
+  if (!slot.currentVersionId) {
+    throw new AppError({
+      statusCode: 404,
+      code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+      messageAr: 'البند ده لسه ما اترفعلوش ملف.',
+    });
+  }
+  const version = await ChecklistFileVersionModel.findById(
+    slot.currentVersionId,
+  )
+    .select('+storageKey')
+    .lean<StoredChecklistVersion>();
+  if (!version) {
+    throw new AppError({
+      statusCode: 404,
+      code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+      messageAr: 'ملف البند غير موجود.',
+    });
+  }
+  return version;
+}
+
+async function loadVersionByNumberOr404(
+  slot: ChecklistSlotDocument,
+  versionNumber: number,
+): Promise<StoredChecklistVersion> {
+  if (!Number.isInteger(versionNumber) || versionNumber < 1) {
+    throw new AppError({
+      statusCode: 400,
+      code: API_ERROR_CODES.VALIDATION_ERROR,
+      messageAr: 'رقم إصدار الملف غير صالح.',
+    });
+  }
+  const version = await ChecklistFileVersionModel.findOne({
+    slotId: slot._id,
+    versionNumber,
+  })
+    .select('+storageKey')
+    .lean<StoredChecklistVersion>();
+  if (!version) {
+    throw new AppError({
+      statusCode: 404,
+      code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+      messageAr: 'إصدار الملف المطلوب غير موجود.',
+    });
+  }
+  return version;
+}
+
+async function signedFileUrlForVersion(
+  version: StoredChecklistVersion,
+): Promise<ChecklistFileUrlDto> {
+  const storage = getStorageProviderByName(version.storageProvider);
+  if (!storage.createSignedDownloadUrl) {
+    return { url: null, expiresAt: null };
+  }
+  const signed = await storage.createSignedDownloadUrl(version.storageKey);
+  return signed
+    ? { url: signed.url, expiresAt: signed.expiresAt.toISOString() }
+    : { url: null, expiresAt: null };
+}
+
+async function respondWithVersionFile(
+  version: StoredChecklistVersion,
+  res: Response,
+): Promise<void> {
+  const storage = getStorageProviderByName(version.storageProvider);
+  if (storage.createSignedDownloadUrl) {
+    const signed = await storage.createSignedDownloadUrl(version.storageKey);
+    if (signed) {
+      res.redirect(302, signed.url);
+      return;
+    }
+  }
+  if (!(await storage.exists(version.storageKey))) {
+    throw new AppError({
+      statusCode: 404,
+      code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+      messageAr:
+        'ملف البند غير متاح حاليًا على وحدة التخزين؛ لو النشر لسه من غير Cloudinary فالملفات المؤقتة ممكن تضيع مع إعادة النشر.',
+    });
+  }
+
+  const ext = version.fileFormat.toLowerCase();
+  const asciiFallback =
+    version.originalFilename
+      .replace(/[^\x20-\x7E]/g, '_')
+      .replace(/["\\;]/g, '_') || `checklist-file.${ext}`;
+
+  res.setHeader('Content-Type', version.mimeType);
+  res.setHeader('Content-Length', String(version.byteSize));
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader(
+    'Content-Disposition',
+    `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(version.originalFilename)}`,
+  );
+
+  const stream = storage.openReadStream(version.storageKey);
+  stream.on('error', (streamErr) => {
+    if (!res.headersSent) {
+      res.status(500).end();
+    } else {
+      res.destroy(streamErr);
+    }
+  });
+  stream.pipe(res);
 }
 
 export class ChecklistService {
@@ -680,7 +1020,7 @@ export class ChecklistService {
         'صفحة كل الكليات متاحة للمركز؛ مدير الكلية يدخل على ملف كليته مباشرة.',
       );
     }
-    await ensureAllChecklistSlots();
+    await ensureChecklistBootstrap();
 
     const faculties = await FacultyModel.find({ isActive: true })
       .sort({ nameAr: 1 })
@@ -712,8 +1052,7 @@ export class ChecklistService {
   ): Promise<ChecklistFacultyPageDto> {
     const faculty = await loadFacultyOr404(facultyId);
     assertCanViewFaculty(actor, faculty._id);
-    await ensureUniversityPlanSlot();
-    await ensureChecklistSlotsForFaculty(faculty._id);
+    await ensureChecklistBootstrap();
 
     const [planSlot, facultySlots] = await Promise.all([
       ChecklistSlotModel.findOne({
@@ -744,29 +1083,47 @@ export class ChecklistService {
   static async uploadToSlot(params: {
     actor: AuthenticatedActor;
     slotId: string;
-    file: { buffer: Buffer; originalname: string };
+    file: { path?: string; buffer?: Buffer; originalname: string };
     noteAr?: string | null;
     req: Request;
   }): Promise<ChecklistSlotDto> {
     const { actor, file, req } = params;
     const slot = await loadSlotOr404(params.slotId);
     const isUniversityPlan = assertCanUploadToSlot(actor, slot);
+    await assertFacultyActiveForSlotMutation(slot);
 
-    const validated = await validateChecklistFile({
-      slot: slot.toObject(),
-      buffer: file.buffer,
-      originalFilename: file.originalname,
-    });
-
+    let validated: {
+      fileFormat: ChecklistFileFormat;
+      extension: string;
+      mimeType: string;
+    };
+    let put: { byteSize: number; sha256Checksum: string; storageKey?: string };
+    let logicalKey: string;
+    const storage = getStorageProvider();
     const latest = await ChecklistFileVersionModel.findOne({ slotId: slot._id })
       .sort({ versionNumber: -1 })
       .select('versionNumber')
       .lean<{ versionNumber: number }>();
     const versionNumber = (latest?.versionNumber ?? 0) + 1;
 
-    const storage = getStorageProvider();
-    const logicalKey = `checklist/${slot._id.toHexString()}/v${versionNumber}-${randomUUID()}.${validated.extension}`;
-    const put = await storage.putBuffer(logicalKey, file.buffer);
+    if (file.path) {
+      validated = await validateChecklistFileFromPath({
+        slot: slot.toObject(),
+        filePath: file.path,
+        originalFilename: file.originalname,
+      });
+      logicalKey = `checklist/${slot._id.toHexString()}/v${versionNumber}-${randomUUID()}.${validated.extension}`;
+      put = await storage.putStream(logicalKey, createReadStream(file.path));
+    } else {
+      const buffer = file.buffer ?? Buffer.alloc(0);
+      validated = await validateChecklistFile({
+        slot: slot.toObject(),
+        buffer,
+        originalFilename: file.originalname,
+      });
+      logicalKey = `checklist/${slot._id.toHexString()}/v${versionNumber}-${randomUUID()}.${validated.extension}`;
+      put = await storage.putBuffer(logicalKey, buffer);
+    }
     const storageKey = put.storageKey ?? logicalKey;
 
     return finalizeChecklistUpload({
@@ -798,6 +1155,7 @@ export class ChecklistService {
   }): Promise<ChecklistDirectUploadIntentDto> {
     const slot = await loadSlotOr404(params.slotId);
     assertCanUploadToSlot(params.actor, slot);
+    await assertFacultyActiveForSlotMutation(slot);
     const declared = validateDeclaredChecklistFile({
       slot: slot.toObject(),
       originalFilename: params.input.originalFilename,
@@ -842,6 +1200,7 @@ export class ChecklistService {
     const { actor, input, req } = params;
     const slot = await loadSlotOr404(params.slotId);
     const isUniversityPlan = assertCanUploadToSlot(actor, slot);
+    await assertFacultyActiveForSlotMutation(slot);
     const declared = validateDeclaredChecklistFile({
       slot: slot.toObject(),
       originalFilename: input.originalFilename,
@@ -977,6 +1336,7 @@ export class ChecklistService {
   static async approveSlot(params: {
     actor: AuthenticatedActor;
     slotId: string;
+    expectedVersionId?: string | null;
     req: Request;
   }): Promise<ChecklistSlotDto> {
     const { actor, req } = params;
@@ -1003,32 +1363,56 @@ export class ChecklistService {
               : 'البند ده محتاج تعديل من الكلية الأول قبل الاعتماد.',
       });
     }
+    await assertFacultyActiveForSlotMutation(slot);
 
-    slot.status = CHECKLIST_STATUSES.APPROVED;
-    await slot.save();
-    const titleAr = slotDisplayTitle(slot.toObject());
+    const expectedVersionId = parseExpectedVersionId(params.expectedVersionId);
+    const targetVersionId = expectedVersionId ?? slot.currentVersionId ?? null;
+    const updated = await ChecklistSlotModel.findOneAndUpdate(
+      {
+        _id: slot._id,
+        isActive: true,
+        status: CHECKLIST_STATUSES.WAITING_REVIEW,
+        currentVersionId: targetVersionId,
+      },
+      {
+        $set: {
+          status: CHECKLIST_STATUSES.APPROVED,
+          approvedVersionId: targetVersionId,
+        },
+      },
+      { returnDocument: 'after' },
+    );
+    if (!updated) {
+      throw new AppError({
+        statusCode: 409,
+        code: API_ERROR_CODES.STATE_CONFLICT,
+        messageAr:
+          'تم تغيير البند أو رفع نسخة أحدث أثناء المراجعة؛ حدّث الصفحة وحاول مرة أخرى.',
+      });
+    }
+    const titleAr = slotDisplayTitle(updated.toObject());
 
     await AuditService.record({
       actor: toAuditActor(actor),
       action: 'CHECKLIST_SLOT_APPROVED',
       summaryAr: `اعتمد المركز بند «${titleAr}».`,
       entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
-      entityId: slot._id,
-      facultyId: slot.facultyId,
+      entityId: updated._id,
+      facultyId: updated.facultyId,
       beforeState: { status: CHECKLIST_STATUSES.WAITING_REVIEW },
-      afterState: { status: slot.status },
+      afterState: { status: updated.status },
       req,
     });
 
-    if (slot.facultyId) {
+    if (updated.facultyId) {
       await NotificationsService.notifyChecklistApproved({
-        slotId: slot._id,
-        facultyId: slot.facultyId,
+        slotId: updated._id,
+        facultyId: updated.facultyId,
         itemTitleAr: titleAr,
       }).catch(() => undefined);
     }
 
-    const [dto] = await mapSlotsToDto([slot.toObject()]);
+    const [dto] = await mapSlotsToDto([updated.toObject()]);
     return dto;
   }
 
@@ -1036,6 +1420,7 @@ export class ChecklistService {
     actor: AuthenticatedActor;
     slotId: string;
     noteAr: string;
+    expectedVersionId?: string | null;
     req: Request;
   }): Promise<ChecklistSlotDto> {
     const { actor, req } = params;
@@ -1062,36 +1447,60 @@ export class ChecklistService {
               : 'البند ده مطلوب تعديله بالفعل ومستني الكلية ترفع نسخة جديدة.',
       });
     }
+    await assertFacultyActiveForSlotMutation(slot);
 
-    slot.status = CHECKLIST_STATUSES.NEEDS_MODIFICATION;
-    slot.reviewNoteAr = params.noteAr;
-    slot.reviewNoteAt = new Date();
-    slot.reviewNoteById = actor.objectId;
-    await slot.save();
-    const titleAr = slotDisplayTitle(slot.toObject());
+    const expectedVersionId = parseExpectedVersionId(params.expectedVersionId);
+    const targetVersionId = expectedVersionId ?? slot.currentVersionId ?? null;
+    const updated = await ChecklistSlotModel.findOneAndUpdate(
+      {
+        _id: slot._id,
+        isActive: true,
+        status: CHECKLIST_STATUSES.WAITING_REVIEW,
+        currentVersionId: targetVersionId,
+      },
+      {
+        $set: {
+          status: CHECKLIST_STATUSES.NEEDS_MODIFICATION,
+          reviewNoteAr: params.noteAr,
+          reviewNoteAt: new Date(),
+          reviewNoteById: actor.objectId,
+          approvedVersionId: null,
+        },
+      },
+      { returnDocument: 'after' },
+    );
+    if (!updated) {
+      throw new AppError({
+        statusCode: 409,
+        code: API_ERROR_CODES.STATE_CONFLICT,
+        messageAr:
+          'تم تغيير البند أو رفع نسخة أحدث أثناء المراجعة؛ حدّث الصفحة وحاول مرة أخرى.',
+      });
+    }
+    const titleAr = slotDisplayTitle(updated.toObject());
 
     await AuditService.record({
       actor: toAuditActor(actor),
       action: 'CHECKLIST_MODIFICATION_REQUESTED',
       summaryAr: `طلب المركز تعديل بند «${titleAr}»: ${params.noteAr}`,
       entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
-      entityId: slot._id,
-      facultyId: slot.facultyId,
+      entityId: updated._id,
+      facultyId: updated.facultyId,
       beforeState: { status: CHECKLIST_STATUSES.WAITING_REVIEW },
-      afterState: { status: slot.status, reviewNoteAr: params.noteAr },
+      afterState: { status: updated.status, reviewNoteAr: params.noteAr },
       req,
     });
 
-    if (slot.facultyId) {
+    if (updated.facultyId) {
       await NotificationsService.notifyChecklistModificationRequested({
-        slotId: slot._id,
-        facultyId: slot.facultyId,
+        slotId: updated._id,
+        facultyId: updated.facultyId,
         itemTitleAr: titleAr,
         noteAr: params.noteAr,
       }).catch(() => undefined);
     }
 
-    const [dto] = await mapSlotsToDto([slot.toObject()]);
+    const [dto] = await mapSlotsToDto([updated.toObject()]);
     return dto;
   }
 
@@ -1099,31 +1508,15 @@ export class ChecklistService {
     actor: AuthenticatedActor,
     slotId: string,
   ): Promise<ChecklistVersionDto[]> {
-    const slot = await loadSlotOr404(slotId);
-    if (slot.facultyId) {
-      assertCanViewFaculty(actor, slot.facultyId);
-    } else if (
-      actor.role !== USER_ROLES.CENTER_ADMIN &&
-      actor.role !== USER_ROLES.REVIEWER &&
-      actor.role !== USER_ROLES.FACULTY_UNIT_DIRECTOR
-    ) {
-      throw forbidden('عرض الخطة الاستراتيجية للجامعة متاح للمركز والكليات.');
-    }
+    const slot = await resolveReadableSlot(actor, slotId);
 
     const versions = await ChecklistFileVersionModel.find({ slotId: slot._id })
       .sort({ versionNumber: -1 })
-      .lean<ChecklistFileVersionRaw[]>();
-    const uploaderIds = [
-      ...new Set(versions.map((v) => v.uploadedById.toHexString())),
-    ];
-    const uploaders = uploaderIds.length
-      ? await UserModel.find({ _id: { $in: uploaderIds } })
-          .select('_id fullNameAr')
-          .lean<Array<{ _id: Types.ObjectId; fullNameAr: string }>>()
-      : [];
-    const names = new Map(
-      uploaders.map((u) => [u._id.toHexString(), u.fullNameAr]),
-    );
+      .select(
+        'versionNumber originalFilename fileFormat byteSize createdAt uploadNoteAr uploadedById',
+      )
+      .populate('uploadedById', 'fullNameAr')
+      .lean<VersionWithUploader[]>();
 
     return versions.map((v) => ({
       versionNumber: v.versionNumber,
@@ -1131,7 +1524,7 @@ export class ChecklistService {
       fileFormat: v.fileFormat as ChecklistFileFormat,
       byteSize: v.byteSize,
       uploadedAt: v.createdAt.toISOString(),
-      uploadedByNameAr: names.get(v.uploadedById.toHexString()) ?? null,
+      uploadedByNameAr: populatedUploaderName(v.uploadedById),
       uploadNoteAr: v.uploadNoteAr ?? null,
       isCurrent: Boolean(slot.currentVersionId?.equals(v._id)),
     }));
@@ -1146,52 +1539,22 @@ export class ChecklistService {
     actor: AuthenticatedActor;
     slotId: string;
   }): Promise<ChecklistFileUrlDto> {
-    const { actor } = params;
-    const slot = await loadSlotOr404(params.slotId);
-    if (slot.facultyId) {
-      assertCanViewFaculty(actor, slot.facultyId);
-    } else if (
-      actor.role !== USER_ROLES.CENTER_ADMIN &&
-      actor.role !== USER_ROLES.REVIEWER &&
-      actor.role !== USER_ROLES.FACULTY_UNIT_DIRECTOR
-    ) {
-      throw forbidden('عرض الخطة الاستراتيجية للجامعة متاح للمركز والكليات.');
-    }
-    if (!slot.currentVersionId) {
-      throw new AppError({
-        statusCode: 404,
-        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
-        messageAr: 'البند ده لسه ما اترفعلوش ملف.',
-      });
-    }
-    const version = await ChecklistFileVersionModel.findById(
-      slot.currentVersionId,
-    )
-      .select('+storageKey')
-      .lean<ChecklistFileVersionRaw & { storageKey: string }>();
-    if (!version) {
-      throw new AppError({
-        statusCode: 404,
-        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
-        messageAr: 'ملف البند غير موجود.',
-      });
-    }
-    const storage = getStorageProviderByName(version.storageProvider);
-    if (!storage.createSignedDownloadUrl) {
-      return { url: null, expiresAt: null };
-    }
-    if (!(await storage.exists(version.storageKey))) {
-      throw new AppError({
-        statusCode: 404,
-        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
-        messageAr:
-          'ملف البند غير متاح حاليًا على وحدة التخزين؛ لو النشر لسه من غير Cloudinary فالملفات المؤقتة ممكن تضيع مع إعادة النشر.',
-      });
-    }
-    const signed = await storage.createSignedDownloadUrl(version.storageKey);
-    return signed
-      ? { url: signed.url, expiresAt: signed.expiresAt.toISOString() }
-      : { url: null, expiresAt: null };
+    const slot = await resolveReadableSlot(params.actor, params.slotId);
+    const version = await loadCurrentVersionOr404(slot);
+    return signedFileUrlForVersion(version);
+  }
+
+  static async getVersionFileUrl(params: {
+    actor: AuthenticatedActor;
+    slotId: string;
+    versionNumber: number;
+  }): Promise<ChecklistFileUrlDto> {
+    const slot = await resolveReadableSlot(params.actor, params.slotId);
+    const version = await loadVersionByNumberOr404(
+      slot,
+      params.versionNumber,
+    );
+    return signedFileUrlForVersion(version);
   }
 
   static async downloadCurrentFile(params: {
@@ -1199,71 +1562,22 @@ export class ChecklistService {
     slotId: string;
     res: Response;
   }): Promise<void> {
-    const { actor, res } = params;
-    const slot = await loadSlotOr404(params.slotId);
-    if (slot.facultyId) {
-      assertCanViewFaculty(actor, slot.facultyId);
-    } else if (
-      actor.role !== USER_ROLES.CENTER_ADMIN &&
-      actor.role !== USER_ROLES.REVIEWER &&
-      actor.role !== USER_ROLES.FACULTY_UNIT_DIRECTOR
-    ) {
-      throw forbidden('عرض الخطة الاستراتيجية للجامعة متاح للمركز والكليات.');
-    }
+    const slot = await resolveReadableSlot(params.actor, params.slotId);
+    const version = await loadCurrentVersionOr404(slot);
+    await respondWithVersionFile(version, params.res);
+  }
 
-    if (!slot.currentVersionId) {
-      throw new AppError({
-        statusCode: 404,
-        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
-        messageAr: 'البند ده لسه ما اترفعلوش ملف.',
-      });
-    }
-    const version = await ChecklistFileVersionModel.findById(
-      slot.currentVersionId,
-    )
-      .select('+storageKey')
-      .lean<ChecklistFileVersionRaw & { storageKey: string }>();
-    if (!version) {
-      throw new AppError({
-        statusCode: 404,
-        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
-        messageAr: 'ملف البند غير موجود.',
-      });
-    }
-
-    const storage = getStorageProviderByName(version.storageProvider);
-    if (!(await storage.exists(version.storageKey))) {
-      throw new AppError({
-        statusCode: 404,
-        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
-        messageAr:
-          'ملف البند غير متاح حاليًا على وحدة التخزين؛ لو النشر لسه من غير Cloudinary فالملفات المؤقتة ممكن تضيع مع إعادة النشر.',
-      });
-    }
-
-    const ext = version.fileFormat.toLowerCase();
-    const asciiFallback =
-      version.originalFilename
-        .replace(/[^\x20-\x7E]/g, '_')
-        .replace(/["\\;]/g, '_') || `checklist-file.${ext}`;
-
-    res.setHeader('Content-Type', version.mimeType);
-    res.setHeader('Content-Length', String(version.byteSize));
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(version.originalFilename)}`,
+  static async downloadVersionFile(params: {
+    actor: AuthenticatedActor;
+    slotId: string;
+    versionNumber: number;
+    res: Response;
+  }): Promise<void> {
+    const slot = await resolveReadableSlot(params.actor, params.slotId);
+    const version = await loadVersionByNumberOr404(
+      slot,
+      params.versionNumber,
     );
-
-    const stream = storage.openReadStream(version.storageKey);
-    stream.on('error', (streamErr) => {
-      if (!res.headersSent) {
-        res.status(500).end();
-      } else {
-        res.destroy(streamErr);
-      }
-    });
-    stream.pipe(res);
+    await respondWithVersionFile(version, params.res);
   }
 }

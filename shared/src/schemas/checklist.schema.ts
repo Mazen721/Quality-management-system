@@ -305,6 +305,7 @@ export interface ChecklistSlotDto {
   isUniversityPlan: boolean;
   status: ChecklistStatus;
   currentVersion: {
+    id: string;
     versionNumber: number;
     originalFilename: string;
     fileFormat: ChecklistFileFormat;

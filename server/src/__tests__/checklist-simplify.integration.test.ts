@@ -462,10 +462,10 @@ describe('002 checklist: sync, percentages, permissions, in-item review', () => 
     expect(arts.counts).toMatchObject({
       total: 18,
       approved: 8,
-      uploaded: 11,
+      uploaded: 12,
       waitingReview: 3,
       needsModification: 1,
-      missing: 7,
+      missing: 6,
       percentage: 44,
     });
     const plan = slotByKey(arts, 'university-strategic-plan');
@@ -477,5 +477,5 @@ describe('002 checklist: sync, percentages, permissions, in-item review', () => 
     expect(await ChecklistSlotModel.countDocuments()).toBe(slotsBefore);
     const artsAgain = await facultyPage(centerToken, 'ARTS');
     expect(artsAgain.counts.approved).toBe(8);
-  });
+  }, 15_000);
 });

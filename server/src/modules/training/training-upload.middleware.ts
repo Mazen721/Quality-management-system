@@ -1,11 +1,23 @@
+import { randomUUID } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import multer from 'multer';
 import { API_ERROR_CODES, TRAINING_DOCUMENT_MAX_MB } from '@qms/shared';
+import { getAuthenticatedActor } from '../../middlewares/rbac.middleware.js';
 import { AppError } from '../../utils/app-error.js';
+import { authorizeTrainingCourseUpload } from './training.service.js';
 
 /** Training attachments: photos ≤10 MB, reports ≤25 MB (service-checked). */
 const uploadSingle = multer({
-  storage: multer.memoryStorage(),
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, os.tmpdir()),
+    filename: (_req, file, cb) => {
+      const rawExt = path.extname(file.originalname);
+      const safeExt = /^\.[A-Za-z0-9]{1,10}$/.test(rawExt) ? rawExt : '';
+      cb(null, `qms-training-${randomUUID()}${safeExt}`);
+    },
+  }),
   limits: {
     fileSize: TRAINING_DOCUMENT_MAX_MB * 1024 * 1024,
     files: 1,
@@ -13,6 +25,23 @@ const uploadSingle = multer({
     fieldSize: 64 * 1024,
   },
 }).single('file');
+
+/** Reject non-managers before multer parses the upload body. */
+export const authorizeTrainingUpload: RequestHandler = (
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): void => {
+  void (async () => {
+    try {
+      const actor = getAuthenticatedActor(req);
+      await authorizeTrainingCourseUpload(actor, String(req.params.courseId));
+      next();
+    } catch (err) {
+      next(err);
+    }
+  })();
+};
 
 export const handleTrainingUpload: RequestHandler = (
   req: Request,

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  USER_ROLES,
   createTrainingCourseSchema,
   createTrainingEvaluationSchema,
   trainingAttachmentIdParamSchema,
@@ -10,9 +11,19 @@ import {
   updateTrainingCourseSchema,
 } from '@qms/shared';
 import { authenticateJwt } from '../../middlewares/auth.middleware.js';
+import { uploadRateLimiter } from '../../middlewares/rateLimiter.js';
+import { requireRoles } from '../../middlewares/rbac.middleware.js';
 import { validateRequest } from '../../middlewares/validateRequest.js';
-import { handleTrainingUpload } from './training-upload.middleware.js';
+import {
+  authorizeTrainingUpload,
+  handleTrainingUpload,
+} from './training-upload.middleware.js';
 import { TrainingController } from './training.controller.js';
+
+const UPLOAD_ROLES = [
+  USER_ROLES.CENTER_ADMIN,
+  USER_ROLES.FACULTY_UNIT_DIRECTOR,
+] as const;
 
 export const trainingRouter = Router();
 
@@ -74,26 +85,31 @@ trainingRouter.post(
 
 trainingRouter.post(
   '/courses/:courseId/attachments',
+  uploadRateLimiter,
+  requireRoles(...UPLOAD_ROLES),
   validateRequest({ params: trainingCourseIdParamSchema }),
+  authorizeTrainingUpload,
   handleTrainingUpload,
   TrainingController.uploadAttachment,
 );
 
 trainingRouter.post(
   '/courses/:courseId/attachments/direct-upload-intent',
-  validateRequest({
-    params: trainingCourseIdParamSchema,
-    body: trainingDirectUploadIntentSchema,
-  }),
+  uploadRateLimiter,
+  requireRoles(...UPLOAD_ROLES),
+  validateRequest({ params: trainingCourseIdParamSchema }),
+  authorizeTrainingUpload,
+  validateRequest({ body: trainingDirectUploadIntentSchema }),
   TrainingController.directUploadIntent,
 );
 
 trainingRouter.post(
   '/courses/:courseId/attachments/direct-upload-complete',
-  validateRequest({
-    params: trainingCourseIdParamSchema,
-    body: trainingDirectUploadCompleteSchema,
-  }),
+  uploadRateLimiter,
+  requireRoles(...UPLOAD_ROLES),
+  validateRequest({ params: trainingCourseIdParamSchema }),
+  authorizeTrainingUpload,
+  validateRequest({ body: trainingDirectUploadCompleteSchema }),
   TrainingController.directUploadComplete,
 );
 

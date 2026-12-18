@@ -133,7 +133,18 @@ const optionalUrlSchema = (labelAr: string) =>
       .string()
       .trim()
       .max(2048, `${labelAr} طويل جداً.`)
-      .url(`${labelAr} غير صالح؛ اكتب لينك كامل يبدأ بـ https://`)
+      .refine((value) => {
+        try {
+          const parsed = new URL(value);
+          return (
+            parsed.protocol === 'https:' &&
+            parsed.username === '' &&
+            parsed.password === ''
+          );
+        } catch {
+          return false;
+        }
+      }, `${labelAr} غير صالح؛ اكتب لينك كامل يبدأ بـ https://`)
       .nullable()
       .optional(),
   );
@@ -260,6 +271,17 @@ export const trainingListQuerySchema = z.object({
       TRAINING_LIST_FILTERS.MY_DRAFTS,
     ])
     .default(TRAINING_LIST_FILTERS.ALL),
+  page: z.coerce
+    .number({ invalid_type_error: 'رقم الصفحة يجب أن يكون رقماً صحيحاً.' })
+    .int('رقم الصفحة يجب أن يكون عدداً صحيحاً.')
+    .min(1, 'رقم الصفحة يجب أن يبدأ من 1.')
+    .default(1),
+  limit: z.coerce
+    .number({ invalid_type_error: 'حد العناصر يجب أن يكون رقماً صحيحاً.' })
+    .int('حد العناصر يجب أن يكون عدداً صحيحاً.')
+    .min(1, 'الحد الأدنى لعدد العناصر هو 1.')
+    .max(100, 'الحد الأقصى لعدد العناصر في الصفحة هو 100.')
+    .default(20),
 });
 
 export type TrainingListQuery = z.infer<typeof trainingListQuerySchema>;
