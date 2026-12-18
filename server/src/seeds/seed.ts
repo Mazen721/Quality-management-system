@@ -365,6 +365,8 @@ const TARGET_APPROVED_FRACTION: Record<string, number> = {
 export async function seedChecklistDemoData(
   passwordInput?: string,
 ): Promise<{ filledSlots: number }> {
+  const seedNowMs = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
   const password = resolveSeedPassword(passwordInput);
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
   const sysAdmin = await UserModel.findOne({ email: 'admin@mnu.edu.eg' }).orFail();
@@ -496,7 +498,7 @@ export async function seedChecklistDemoData(
     slot: planSlot,
     status: CHECKLIST_STATUSES.APPROVED,
     uploadedById: centre._id,
-    uploadedAt: new Date('2026-11-02T09:00:00Z'),
+    uploadedAt: new Date(seedNowMs - 46 * dayMs),
     filename: 'الخطة-الاستراتيجية-للجامعة.pdf',
   });
 
@@ -569,13 +571,17 @@ export async function seedChecklistDemoData(
       const status =
         statusBySlotId.get(slot._id.toHexString()) ??
         CHECKLIST_STATUSES.MISSING;
-      const day = 3 + ((hashCode(`${code}|${slot.itemKey}|${slot.subKey}`) + index) % 25);
+      const slotHash = hashCode(`${code}|${slot.itemKey}|${slot.subKey}`);
+      const daysAgo = 1 + ((slotHash + index) % 40);
+      const hoursAgo = 1 + (slotHash % 11);
       await fillSlot({
         slot,
         status,
         uploadedById: manager._id,
         uploadedAt: new Date(
-          `2026-${index % 2 === 0 ? '11' : '12'}-${String(day).padStart(2, '0')}T09:00:00Z`,
+          seedNowMs -
+            daysAgo * dayMs -
+            hoursAgo * 60 * 60 * 1000,
         ),
         filename:
           slot.fileKind === 'video'
@@ -645,7 +651,7 @@ export async function seedTrainingDemoData(): Promise<{
     targetCodes: string[];
     status: (typeof TRAINING_COURSE_STATUSES)[keyof typeof TRAINING_COURSE_STATUSES];
     createdById: typeof centre._id;
-    externalFormUrl?: string;
+    externalFormUrl?: string | null;
   }) => {
     const existing = await TrainingCourseModel.findOne({
       titleAr: def.titleAr,
@@ -702,7 +708,8 @@ export async function seedTrainingDemoData(): Promise<{
         targetCodes: ['ARTS'],
         status: TRAINING_COURSE_STATUSES.PUBLISHED,
         createdById: artsManager._id,
-        externalFormUrl: 'https://forms.gle/example-training-evaluation',
+        externalFormUrl:
+          process.env.SEED_TRAINING_EVAL_FORM_URL?.trim() || null,
       })
     : null;
 

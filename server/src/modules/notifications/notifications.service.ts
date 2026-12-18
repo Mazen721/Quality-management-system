@@ -797,7 +797,7 @@ export class NotificationsService {
     );
     await dispatchNotifications({
       recipients: directors,
-      type: NOTIFICATION_TYPES.FINAL_APPROVED,
+      type: NOTIFICATION_TYPES.CHECKLIST_SLOT_APPROVED,
       titleAr: 'تم اعتماد بند في ملف الكلية',
       bodyAr: `اعتمد المركز بند «${params.itemTitleAr}» في ملف كليتكم.`,
       entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,
@@ -819,7 +819,7 @@ export class NotificationsService {
     );
     await dispatchNotifications({
       recipients: directors,
-      type: NOTIFICATION_TYPES.STATUS_CHANGED,
+      type: NOTIFICATION_TYPES.CHECKLIST_MODIFICATION_REQUESTED,
       titleAr: 'المركز طلب تعديل بند في ملف الكلية',
       bodyAr: `طلب المركز تعديل بند «${params.itemTitleAr}»: ${params.noteAr}`,
       entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_SLOT,

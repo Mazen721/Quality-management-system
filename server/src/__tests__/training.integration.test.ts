@@ -387,7 +387,18 @@ describe('003 training: scope, visibility, draft/publish, evaluation, attachment
   it('light demo seed is idempotent: 4 courses, past course has attachments + evaluations', async () => {
     const { seedChecklistDemoData } = await import('../seeds/seed.js');
     await seedChecklistDemoData();
-    const first = await seedTrainingDemoData();
+    const previousEvalFormUrl = process.env.SEED_TRAINING_EVAL_FORM_URL;
+    delete process.env.SEED_TRAINING_EVAL_FORM_URL;
+    let first: { createdCourses: number };
+    try {
+      first = await seedTrainingDemoData();
+    } finally {
+      if (previousEvalFormUrl === undefined) {
+        delete process.env.SEED_TRAINING_EVAL_FORM_URL;
+      } else {
+        process.env.SEED_TRAINING_EVAL_FORM_URL = previousEvalFormUrl;
+      }
+    }
     expect(first.createdCourses).toBe(4);
     const second = await seedTrainingDemoData();
     expect(second.createdCourses).toBe(0);
@@ -412,6 +423,6 @@ describe('003 training: scope, visibility, draft/publish, evaluation, attachment
       'PHOTO',
       'REPORT',
     ]);
-    expect(dto.externalFormUrl).toBeTruthy();
+    expect(dto.externalFormUrl).toBeNull();
   });
 });
