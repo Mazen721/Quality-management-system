@@ -37,14 +37,33 @@ interface CachedActorEntry {
 const ACTOR_CACHE_TTL_MS = 20_000;
 const ACTOR_CACHE_MAX_ENTRIES = 5_000;
 const actorCache = new Map<string, CachedActorEntry>();
+// Bumped on every invalidation. A request that started its DB read before a
+// security change (password/role/deactivation) must not re-populate the
+// cache with the stale row it read after the invalidation already ran.
+const actorCacheGenerations = new Map<string, number>();
+let actorCacheGlobalGeneration = 0;
 
-/** Invalidate one or all cached actors (call after disable/role/password changes). */
+function cacheGeneration(userId: string): string {
+  return `${actorCacheGlobalGeneration}:${actorCacheGenerations.get(userId) ?? 0}`;
+}
+
+/**
+ * Invalidate one or all cached actors. Called after every security-relevant
+ * user mutation (password change/reset, deactivation, role/faculty change,
+ * logout, session revocation) so the change takes effect immediately
+ * instead of after the cache TTL.
+ */
 export function invalidateActorCache(userId?: string): void {
   if (userId) {
     actorCache.delete(userId);
+    actorCacheGenerations.set(
+      userId,
+      (actorCacheGenerations.get(userId) ?? 0) + 1,
+    );
     return;
   }
   actorCache.clear();
+  actorCacheGlobalGeneration += 1;
 }
 
 function getCachedActor(userId: string): CachedActorEntry | null {
@@ -61,7 +80,11 @@ function setCachedActor(
   userId: string,
   actor: AuthenticatedActor,
   tokenVersion: number,
+  generationAtReadStart: string,
 ): void {
+  // A security mutation invalidated this user while our DB read was in
+  // flight: the row we hold may predate it, so do not cache it.
+  if (cacheGeneration(userId) !== generationAtReadStart) return;
   if (actorCache.size >= ACTOR_CACHE_MAX_ENTRIES) {
     const oldestKey = actorCache.keys().next().value as string | undefined;
     if (oldestKey) actorCache.delete(oldestKey);
@@ -116,20 +139,18 @@ export async function authenticateJwt(
     }
 
     const cached = getCachedActor(decoded.sub);
-    if (cached) {
-      if (cached.tokenVersion !== decoded.tokenVersion) {
-        actorCache.delete(decoded.sub);
-        throw new AppError({
-          statusCode: 401,
-          code: API_ERROR_CODES.SESSION_REVOKED,
-          messageAr:
-            'تم إنهاء الجلسة أو تعطيل الحساب؛ يرجى تسجيل الدخول مجدداً.',
-        });
-      }
+    if (cached && cached.tokenVersion === decoded.tokenVersion) {
       req.actor = cached.actor;
       next();
       return;
     }
+    // Token-version mismatch with the cache is NOT proof of revocation:
+    // after a password change the fresh token carries the new version
+    // while another instance may still cache the old one. Fall through to
+    // the DB, which is the source of truth, instead of rejecting a valid
+    // sign-in for the rest of the cache TTL.
+    if (cached) actorCache.delete(decoded.sub);
+    const generationAtReadStart = cacheGeneration(decoded.sub);
 
     const user = await UserModel.findById(decoded.sub)
       .select(
@@ -161,7 +182,7 @@ export async function authenticateJwt(
       facultyId: facultyObjectId ? facultyObjectId.toHexString() : null,
       facultyObjectId,
     };
-    setCachedActor(decoded.sub, actor, user.tokenVersion);
+    setCachedActor(decoded.sub, actor, user.tokenVersion, generationAtReadStart);
     req.actor = actor;
 
     next();

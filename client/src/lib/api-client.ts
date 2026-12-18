@@ -47,7 +47,14 @@ const API_BASE_URL =
   import.meta.env.VITE_API_URL?.replace(/\/+$/, '') || '/api';
 
 let inMemoryAccessToken: string | null = null;
-let refreshPromise: Promise<string | null> | null = null;
+export type RefreshOutcome =
+  | { status: 'ok'; accessToken: string }
+  // Server definitively rejected the refresh cookie (401/403): session gone.
+  | { status: 'rejected' }
+  // Network error / 5xx: session may still be valid; never treat as logout.
+  | { status: 'transient' };
+
+let refreshPromise: Promise<RefreshOutcome> | null = null;
 let sessionExpiredHandler: (() => void) | null = null;
 const accessTokenListeners = new Set<(token: string | null) => void>();
 
@@ -83,29 +90,34 @@ export function registerSessionExpiredHandler(handler: () => void): void {
   sessionExpiredHandler = handler;
 }
 
-export async function refreshAccessToken(): Promise<string | null> {
+export async function refreshAccessToken(): Promise<RefreshOutcome> {
   if (refreshPromise) {
     return refreshPromise;
   }
 
-  refreshPromise = (async () => {
+  refreshPromise = (async (): Promise<RefreshOutcome> => {
     try {
       const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
         method: 'POST',
         credentials: 'include',
       });
       if (!response.ok) {
-        setAccessToken(null);
-        return null;
+        if (response.status === 401 || response.status === 403) {
+          setAccessToken(null);
+          return { status: 'rejected' };
+        }
+        return { status: 'transient' };
       }
       const json = (await response.json()) as ApiSuccessResponse<{
         accessToken: string;
       }>;
       setAccessToken(json.data.accessToken);
-      return inMemoryAccessToken;
+      return { status: 'ok', accessToken: json.data.accessToken };
     } catch {
-      setAccessToken(null);
-      return null;
+      // Network failure: keep whatever session state we had. Clearing the
+      // session marker here would kick a still-signed-in user to login
+      // after a single dropped connection.
+      return { status: 'transient' };
     } finally {
       refreshPromise = null;
     }
@@ -177,16 +189,17 @@ export async function apiRequest<T>(
     !normalizedPath.startsWith('/auth/login') &&
     !normalizedPath.startsWith('/auth/refresh')
   ) {
-    const refreshedToken = await refreshAccessToken();
-    if (refreshedToken) {
-      headers.set('Authorization', `Bearer ${refreshedToken}`);
+    const refresh = await refreshAccessToken();
+    if (refresh.status === 'ok') {
+      headers.set('Authorization', `Bearer ${refresh.accessToken}`);
       response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
         ...requestInit,
         headers,
       });
-    } else {
+    } else if (refresh.status === 'rejected') {
       sessionExpiredHandler?.();
     }
+    // Transient refresh failure: surface the original error, keep session.
   }
 
   if (!response.ok) {
@@ -210,15 +223,15 @@ export async function apiFetchBlob(path: string): Promise<Blob> {
   });
 
   if (response.status === 401) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
-      headers.set('Authorization', `Bearer ${refreshed}`);
+    const refresh = await refreshAccessToken();
+    if (refresh.status === 'ok') {
+      headers.set('Authorization', `Bearer ${refresh.accessToken}`);
       response = await fetch(`${API_BASE_URL}${normalizedPath}`, {
         method: 'GET',
         headers,
         credentials: 'include',
       });
-    } else {
+    } else if (refresh.status === 'rejected') {
       sessionExpiredHandler?.();
     }
   }

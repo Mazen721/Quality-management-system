@@ -2,12 +2,14 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AuthUserDto, LoginInput, LoginResponseDto } from '@qms/shared';
 import {
+  ApiClientError,
   apiRequest,
   registerSessionExpiredHandler,
   setAccessToken,
@@ -28,6 +30,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     hasSessionMarker(),
   );
   const [sessionNoticeAr, setSessionNoticeAr] = useState<string | null>(null);
+  // Set once the user explicitly signs in/out in this tab, so the
+  // background pre-marker migration refresh below can never overwrite a
+  // deliberate sign-in (e.g. switching demo accounts) with the old session.
+  const explicitAuthActionRef = useRef(false);
 
   // Query keys are not user-scoped, so cached lists belong to whoever was
   // logged in when they were fetched. Any session change (logout, expiry,
@@ -71,25 +77,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [clearSession]);
 
   useEffect(() => {
-    if (!isBootstrapping) return;
-
     let cancelled = false;
 
     async function bootstrapSession() {
+      // With a marker this blocks first render (known signed-in browser).
+      // Without one it still runs, but in the background: browsers signed
+      // in before the marker existed have a valid refresh cookie and must
+      // be migrated (marker set on success), not forced to log in again,
+      // while logged-out visitors render immediately.
+      const blocking = hasSessionMarker();
       try {
         const res = await apiRequest<LoginResponseDto>('/auth/refresh', {
           method: 'POST',
           skipAuthRefresh: true,
         });
-        if (!cancelled) {
+        if (!cancelled && !explicitAuthActionRef.current) {
           applySession(res.data);
         }
-      } catch {
-        if (!cancelled) {
+      } catch (err) {
+        if (cancelled) return;
+        const definitiveRejection =
+          err instanceof ApiClientError &&
+          (err.status === 401 || err.status === 403);
+        if (definitiveRejection) {
           clearSession();
         }
+        // Transient network/server error: keep the marker so the next
+        // load retries instead of kicking a still-signed-in user out.
       } finally {
-        if (!cancelled) {
+        if (!cancelled && blocking) {
           setIsBootstrapping(false);
         }
       }
@@ -100,10 +116,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [applySession, clearSession, isBootstrapping]);
+    // Runs once on mount; applySession/clearSession are stable callbacks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const login = useCallback(
     async (input: LoginInput): Promise<AuthUserDto> => {
+      explicitAuthActionRef.current = true;
       const res = await apiRequest<LoginResponseDto>('/auth/login', {
         method: 'POST',
         body: input,
@@ -117,6 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const demoLogin = useCallback(
     async (email: string): Promise<AuthUserDto> => {
+      explicitAuthActionRef.current = true;
       const res = await apiRequest<LoginResponseDto>('/auth/demo-login', {
         method: 'POST',
         body: { email },
@@ -129,6 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async (): Promise<void> => {
+    explicitAuthActionRef.current = true;
     try {
       await apiRequest('/auth/logout', { method: 'POST' });
     } catch {
@@ -140,6 +161,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = useCallback(async (): Promise<void> => {
     const res = await apiRequest<{ user: AuthUserDto }>('/auth/me');
+    // A successful profile fetch proves a live session: (re)set the marker.
+    setSessionMarker();
     setUser(res.data.user);
   }, []);
 

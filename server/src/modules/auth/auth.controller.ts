@@ -65,7 +65,11 @@ export async function logoutController(
 ): Promise<void> {
   try {
     const actor = getAuthenticatedActor(req);
-    await AuthService.logout(actor, req);
+    await AuthService.logout(
+      actor,
+      req,
+      req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined,
+    );
     const { maxAge: _maxAge, ...clearOptions } = buildRefreshCookieOptions();
     res.clearCookie(REFRESH_COOKIE_NAME, clearOptions);
     sendSuccess(res, { messageAr: 'تم تسجيل الخروج بنجاح.' });

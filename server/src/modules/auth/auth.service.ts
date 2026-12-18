@@ -19,7 +19,6 @@ import {
   invalidateActorCache,
   type AuthenticatedActor,
 } from '../../middlewares/auth.middleware.js';
-import { SocketProvider } from '../../providers/socket/socket.provider.js';
 import { AppError } from '../../utils/app-error.js';
 import { AuditService, type AuditActorContext } from '../audit/audit.service.js';
 import { mapUserToDto, type UserMapperInput } from '../users/user.mapper.js';
@@ -39,7 +38,18 @@ interface RefreshTokenPayload {
   sub: string;
   tokenVersion: number;
   type: 'refresh';
+  // Session-family id. Absent on tokens issued before per-session families
+  // existed; those migrate into a family on their first refresh.
+  sid?: string;
 }
+
+// How long the immediately-previous refresh token of a session stays
+// acceptable after rotation. Two tabs (or a tab plus a background refresh)
+// presenting the same token at nearly the same moment are legitimate, not
+// theft: the first rotates, the second still succeeds inside this window.
+const REFRESH_ROTATION_GRACE_MS = 60_000;
+// Cap concurrent signed-in devices/browsers per account; oldest evicted.
+const MAX_REFRESH_SESSIONS_PER_USER = 10;
 
 export interface AuthSessionResult {
   response: LoginResponseDto;
@@ -92,11 +102,14 @@ function buildAuditActorFromUser(user: {
   };
 }
 
-function signTokens(user: {
-  _id: UserDocument['_id'];
-  role: string;
-  tokenVersion: number;
-}): { accessToken: string; refreshToken: string } {
+function signTokens(
+  user: {
+    _id: UserDocument['_id'];
+    role: string;
+    tokenVersion: number;
+  },
+  sessionId: string,
+): { accessToken: string; refreshToken: string } {
   const env = loadEnv();
   const sub = user._id.toHexString();
 
@@ -116,6 +129,7 @@ function signTokens(user: {
       sub,
       tokenVersion: user.tokenVersion,
       type: 'refresh',
+      sid: sessionId,
       jti: crypto.randomUUID(),
     },
     env.JWT_REFRESH_SECRET,
@@ -128,16 +142,39 @@ function signTokens(user: {
 interface IssueSessionOptions {
   updateLastLogin?: boolean;
   extraSet?: Record<string, unknown>;
+  // Password change: kill every other session family, keep only the new one.
+  replaceAllSessions?: boolean;
+}
+
+function buildRefreshSessionEntry(sessionId: string, refreshToken: string) {
+  const env = loadEnv();
+  const now = new Date();
+  return {
+    sessionId,
+    currentHash: hashToken(refreshToken),
+    previousHash: null,
+    previousValidUntil: null,
+    expiresAt: new Date(
+      now.getTime() + parseDurationToMs(env.JWT_REFRESH_EXPIRES_IN),
+    ),
+    lastUsedAt: now,
+  };
 }
 
 async function issueSessionForUser(
   user: UserDocument,
   options: IssueSessionOptions = {},
 ): Promise<AuthSessionResult> {
-  const { accessToken, refreshToken } = signTokens(user);
-  const refreshTokenHash = hashToken(refreshToken);
+  // Every sign-in gets its OWN session family instead of overwriting a
+  // single per-user hash. A second device — or several people sharing one
+  // demo account — therefore never invalidates the first sign-in.
+  const sessionId = crypto.randomUUID();
+  const { accessToken, refreshToken } = signTokens(user, sessionId);
+  const entry = buildRefreshSessionEntry(sessionId, refreshToken);
   const updateFields: Record<string, unknown> = {
-    refreshTokenHash,
+    // Legacy mirror of the newest hash, kept so pre-family tokens and a
+    // rollback to the previous build keep working.
+    refreshTokenHash: entry.currentHash,
     ...(options.extraSet ?? {}),
   };
 
@@ -147,7 +184,28 @@ async function issueSessionForUser(
     user.lastLoginAt = now;
   }
 
-  await UserModel.updateOne({ _id: user._id }, { $set: updateFields });
+  if (options.replaceAllSessions) {
+    updateFields.refreshSessions = [entry];
+    await UserModel.updateOne({ _id: user._id }, { $set: updateFields });
+  } else {
+    // Drop expired families, then append keeping only the newest N.
+    await UserModel.updateOne(
+      { _id: user._id },
+      { $pull: { refreshSessions: { expiresAt: { $lte: new Date() } } } },
+    );
+    await UserModel.updateOne(
+      { _id: user._id },
+      {
+        $set: updateFields,
+        $push: {
+          refreshSessions: {
+            $each: [entry],
+            $slice: -MAX_REFRESH_SESSIONS_PER_USER,
+          },
+        },
+      },
+    );
+  }
 
   return {
     response: {
@@ -158,22 +216,12 @@ async function issueSessionForUser(
   };
 }
 
-async function revokeSessionAfterRefreshReuse(
-  userId: Types.ObjectId,
-  userIdString: string,
-): Promise<void> {
-  await UserModel.updateOne(
-    { _id: userId },
-    {
-      $inc: { tokenVersion: 1 },
-      $set: { refreshTokenHash: null },
-    },
-  );
-  invalidateActorCache(userIdString);
-  SocketProvider.emitAuthSessionRevoked(
-    userIdString,
-    'تم إنهاء الجلسة لاكتشاف إعادة استخدام رمز تجديد قديم.',
-  );
+function sessionRevokedError(): AppError {
+  return new AppError({
+    statusCode: 401,
+    code: API_ERROR_CODES.SESSION_REVOKED,
+    messageAr: 'تم إنهاء الجلسة أو تعطيل الحساب؛ يرجى تسجيل الدخول مجدداً.',
+  });
 }
 
 export class AuthService {
@@ -275,65 +323,170 @@ export class AuthService {
       });
     }
 
-    const user = await UserModel.findById(payload.sub)
-      .select('+refreshTokenHash')
-      .populate('facultyId', 'nameAr code');
-
-    if (!user || !user.isActive || user.tokenVersion !== payload.tokenVersion) {
-      throw new AppError({
-        statusCode: 401,
-        code: API_ERROR_CODES.SESSION_REVOKED,
-        messageAr:
-          'تم إنهاء الجلسة أو تعطيل الحساب؛ يرجى تسجيل الدخول مجدداً.',
-      });
-    }
-
     const incomingHash = hashToken(rawRefreshToken);
-    const { accessToken, refreshToken } = signTokens(user);
-    const newHash = hashToken(refreshToken);
 
-    // Atomic compare-and-rotate: only a request presenting the exact currently
-    // stored hash and tokenVersion may replace it.
-    const rotated = await UserModel.findOneAndUpdate(
-      {
-        _id: user._id,
-        refreshTokenHash: incomingHash,
-        tokenVersion: payload.tokenVersion,
-        isActive: true,
-      },
-      { $set: { refreshTokenHash: newHash } },
-    );
+    // Two attempts: if a concurrent tab rotated the same session between
+    // our read and our compare-and-swap, re-read once — the token we hold
+    // is then the previous one, still inside the grace window.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const user = await UserModel.findById(payload.sub)
+        .select('+refreshTokenHash +refreshSessions')
+        .populate('facultyId', 'nameAr code');
 
-    if (!rotated) {
-      // The token is validly signed and belongs to an active user whose
-      // tokenVersion matches, yet its hash is not the stored one. This is a
-      // replay/reuse of an already-rotated token: revoke the whole session.
-      await revokeSessionAfterRefreshReuse(user._id, user._id.toHexString());
-      throw new AppError({
-        statusCode: 401,
-        code: API_ERROR_CODES.SESSION_REVOKED,
-        messageAr:
-          'تم إنهاء الجلسة أو تعطيل الحساب؛ يرجى تسجيل الدخول مجدداً.',
-      });
+      if (!user || !user.isActive || user.tokenVersion !== payload.tokenVersion) {
+        throw sessionRevokedError();
+      }
+
+      if (!payload.sid) {
+        // Token issued before session families existed. Accept it once
+        // against the legacy hash and migrate it into its own family, so
+        // people signed in before this deploy are not kicked out. A
+        // mismatch only rejects this request — another device signing in
+        // legitimately overwrites the legacy mirror, and that must not
+        // mass-revoke everyone.
+        if (!user.refreshTokenHash || user.refreshTokenHash !== incomingHash) {
+          throw sessionRevokedError();
+        }
+        const sessionId = crypto.randomUUID();
+        const { accessToken, refreshToken } = signTokens(user, sessionId);
+        const entry = buildRefreshSessionEntry(sessionId, refreshToken);
+        const migrated = await UserModel.findOneAndUpdate(
+          {
+            _id: user._id,
+            refreshTokenHash: incomingHash,
+            tokenVersion: payload.tokenVersion,
+            isActive: true,
+          },
+          {
+            $set: { refreshTokenHash: entry.currentHash },
+            $push: {
+              refreshSessions: {
+                $each: [entry],
+                $slice: -MAX_REFRESH_SESSIONS_PER_USER,
+              },
+            },
+          },
+        );
+        if (!migrated) continue;
+        return {
+          response: {
+            accessToken,
+            user: mapUserToDto(user as unknown as UserMapperInput),
+          },
+          refreshToken,
+        };
+      }
+
+      const session = (user.refreshSessions ?? []).find(
+        (entry) => entry.sessionId === payload.sid,
+      );
+      if (!session) {
+        // Unknown/evicted/already-revoked family. Reject only this
+        // request; other devices and shared-account users keep working.
+        throw sessionRevokedError();
+      }
+
+      const now = new Date();
+      const isCurrent = session.currentHash === incomingHash;
+      const isPreviousWithinGrace =
+        session.previousHash === incomingHash &&
+        session.previousValidUntil != null &&
+        session.previousValidUntil.getTime() > now.getTime();
+
+      if (!isCurrent && !isPreviousWithinGrace) {
+        // Validly signed token for a known family, but neither the current
+        // token nor the previous one inside its grace window: replay of an
+        // old token. Revoke ONLY this family (theft protection) — never
+        // the whole account, so other devices/shared demo users survive.
+        await UserModel.updateOne(
+          { _id: user._id },
+          { $pull: { refreshSessions: { sessionId: payload.sid } } },
+        );
+        throw sessionRevokedError();
+      }
+
+      const { accessToken, refreshToken } = signTokens(user, payload.sid);
+      const newHash = hashToken(refreshToken);
+      // Atomic compare-and-rotate on the exact hashes we just read.
+      const rotated = await UserModel.findOneAndUpdate(
+        {
+          _id: user._id,
+          tokenVersion: payload.tokenVersion,
+          isActive: true,
+          refreshSessions: {
+            $elemMatch: {
+              sessionId: payload.sid,
+              currentHash: session.currentHash,
+              previousHash: session.previousHash ?? null,
+            },
+          },
+        },
+        {
+          $set: {
+            refreshTokenHash: newHash,
+            'refreshSessions.$[s].currentHash': newHash,
+            'refreshSessions.$[s].previousHash': session.currentHash,
+            'refreshSessions.$[s].previousValidUntil': new Date(
+              now.getTime() + REFRESH_ROTATION_GRACE_MS,
+            ),
+            'refreshSessions.$[s].lastUsedAt': now,
+            'refreshSessions.$[s].expiresAt': new Date(
+              now.getTime() + parseDurationToMs(env.JWT_REFRESH_EXPIRES_IN),
+            ),
+          },
+        },
+        { arrayFilters: [{ 's.sessionId': payload.sid }] },
+      );
+
+      if (!rotated) continue;
+
+      return {
+        response: {
+          accessToken,
+          user: mapUserToDto(user as unknown as UserMapperInput),
+        },
+        refreshToken,
+      };
     }
 
-    return {
-      response: {
-        accessToken,
-        user: mapUserToDto(user as unknown as UserMapperInput),
-      },
-      refreshToken,
-    };
+    throw sessionRevokedError();
   }
 
   static async logout(
     actor: AuthenticatedActor,
     req: Request,
+    rawRefreshToken?: string,
   ): Promise<void> {
-    await UserModel.updateOne(
-      { _id: actor.objectId },
-      { $set: { refreshTokenHash: null } },
-    );
+    // End only this device/browser session family; other signed-in
+    // devices (or other people on a shared demo account) stay signed in.
+    let sessionId: string | null = null;
+    if (rawRefreshToken) {
+      try {
+        const payload = jwt.verify(
+          rawRefreshToken,
+          loadEnv().JWT_REFRESH_SECRET,
+          { ignoreExpiration: true },
+        ) as RefreshTokenPayload;
+        if (payload.sub === actor.id && payload.sid) {
+          sessionId = payload.sid;
+        }
+      } catch {
+        sessionId = null;
+      }
+    }
+
+    if (sessionId) {
+      await UserModel.updateOne(
+        { _id: actor.objectId },
+        { $pull: { refreshSessions: { sessionId } } },
+      );
+    } else {
+      // Legacy token without a family: clear the legacy mirror only.
+      await UserModel.updateOne(
+        { _id: actor.objectId },
+        { $set: { refreshTokenHash: null } },
+      );
+    }
     invalidateActorCache(actor.objectId.toHexString());
 
     await AuditService.record({
@@ -407,6 +560,7 @@ export class AuthService {
 
     const session = await issueSessionForUser(user, {
       updateLastLogin: true,
+      replaceAllSessions: true,
       extraSet: { passwordHash, tokenVersion: user.tokenVersion },
     });
     invalidateActorCache(user._id.toHexString());

@@ -25,6 +25,13 @@ import { ProgramModel } from '../modules/hierarchy/program.model.js';
 import { UserModel } from '../modules/users/user.model.js';
 import { seedInstitutionalData } from '../seeds/seed.js';
 
+function refreshCookiePair(setCookie: string | string[] | undefined): string {
+  const list = Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : [];
+  const cookie = list.find((entry) => entry.startsWith('qms_refresh_token='));
+  if (!cookie) throw new Error('Refresh cookie was not issued');
+  return cookie.split(';')[0]!;
+}
+
 describe('Phase 2 integration: auth, demo-login, RBAC, soft-deactivation, and audit immutability', () => {
   let mongod: MongoMemoryServer;
   let app: Express;
@@ -97,37 +104,92 @@ describe('Phase 2 integration: auth, demo-login, RBAC, soft-deactivation, and au
     expect(auditActions).toContain('AUTH_LOGOUT');
   });
 
-  it('detects refresh token reuse, revokes the session, and rejects both old and rotated tokens', async () => {
-    function refreshCookiePair(
-      setCookie: string | string[] | undefined,
-    ): string {
-      const list = Array.isArray(setCookie)
-        ? setCookie
-        : setCookie
-          ? [setCookie]
-          : [];
-      const cookie = list.find((entry) =>
-        entry.startsWith('qms_refresh_token='),
-      );
-      if (!cookie) throw new Error('Refresh cookie was not issued');
-      return cookie.split(';')[0]!;
-    }
-
+  it('allows concurrent refresh of the same token inside the grace window (two tabs)', async () => {
     const loginRes = await request(app)
       .post('/api/auth/login')
       .send({ email: 'admin@mnu.edu.eg', password: 'QmsPass123!' });
     expect(loginRes.status).toBe(200);
     const firstCookie = refreshCookiePair(loginRes.headers['set-cookie']);
 
+    // Two tabs present the SAME refresh token at nearly the same moment.
+    const [a, b] = await Promise.all([
+      request(app).post('/api/auth/refresh').set('Cookie', firstCookie),
+      request(app).post('/api/auth/refresh').set('Cookie', firstCookie),
+    ]);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+
+    // And the session is still alive afterwards (no mass revocation).
+    const after = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', refreshCookiePair(b.headers['set-cookie']));
+    expect(after.status).toBe(200);
+  });
+
+  it('keeps shared-account sessions independent: second sign-in never kicks the first', async () => {
+    // Two people sign in to the SAME demo account.
+    const first = await request(app)
+      .post('/api/auth/demo-login')
+      .send({ email: 'center.director@mnu.edu.eg' });
+    expect(first.status).toBe(200);
+    const firstCookie = refreshCookiePair(first.headers['set-cookie']);
+
+    const second = await request(app)
+      .post('/api/auth/demo-login')
+      .send({ email: 'center.director@mnu.edu.eg' });
+    expect(second.status).toBe(200);
+    const secondCookie = refreshCookiePair(second.headers['set-cookie']);
+    expect(secondCookie).not.toBe(firstCookie);
+
+    // Both refresh fine, repeatedly, without kicking each other out.
+    const firstRefresh = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', firstCookie);
+    expect(firstRefresh.status).toBe(200);
+    const secondRefresh = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', secondCookie);
+    expect(secondRefresh.status).toBe(200);
+    const firstAgain = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', refreshCookiePair(firstRefresh.headers['set-cookie']));
+    expect(firstAgain.status).toBe(200);
+
+    // Logging one out leaves the other signed in.
+    const logout = await request(app)
+      .post('/api/auth/logout')
+      .set('Authorization', `Bearer ${secondRefresh.body.data.accessToken}`)
+      .set('Cookie', refreshCookiePair(secondRefresh.headers['set-cookie']));
+    expect(logout.status).toBe(200);
+    const firstStillAlive = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', refreshCookiePair(firstAgain.headers['set-cookie']));
+    expect(firstStillAlive.status).toBe(200);
+  });
+
+  it('revokes only the replayed session family after the grace window, not the account', async () => {
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'admin@mnu.edu.eg', password: 'QmsPass123!' });
+    const firstCookie = refreshCookiePair(loginRes.headers['set-cookie']);
+
+    const otherLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'admin@mnu.edu.eg', password: 'QmsPass123!' });
+    const otherCookie = refreshCookiePair(otherLogin.headers['set-cookie']);
+
     const refreshRes = await request(app)
       .post('/api/auth/refresh')
       .set('Cookie', firstCookie);
     expect(refreshRes.status).toBe(200);
     const secondCookie = refreshCookiePair(refreshRes.headers['set-cookie']);
-    expect(secondCookie).not.toBe(firstCookie);
 
-    // Replaying the already-rotated token is detected as reuse and revokes
-    // the active session (bumps tokenVersion + clears stored hash).
+    // Expire the grace window, then replay the old token: theft handling
+    // kills THIS family only.
+    await UserModel.updateOne(
+      { email: 'admin@mnu.edu.eg' },
+      { $set: { 'refreshSessions.$[].previousValidUntil': new Date(0) } },
+    );
     const reuseRes = await request(app)
       .post('/api/auth/refresh')
       .set('Cookie', firstCookie);
@@ -138,13 +200,93 @@ describe('Phase 2 integration: auth, demo-login, RBAC, soft-deactivation, and au
       .post('/api/auth/refresh')
       .set('Cookie', secondCookie);
     expect(afterRevokeRes.status).toBe(401);
-    expect(afterRevokeRes.body.error.code).toBe(API_ERROR_CODES.SESSION_REVOKED);
 
-    const admin = await UserModel.findOne({ email: 'admin@mnu.edu.eg' })
-      .select('+refreshTokenHash')
-      .orFail();
-    expect(admin.refreshTokenHash).toBeNull();
-    expect(admin.tokenVersion).toBeGreaterThan(0);
+    // The other device/session of the same account is untouched.
+    const otherRefresh = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', otherCookie);
+    expect(otherRefresh.status).toBe(200);
+  });
+
+  it('migrates a pre-family (legacy) refresh token instead of kicking the user out', async () => {
+    const jwt = (await import('jsonwebtoken')).default;
+    const crypto = await import('node:crypto');
+    const { loadEnv } = await import('../config/env.js');
+    const admin = await UserModel.findOne({ email: 'admin@mnu.edu.eg' }).orFail();
+    const legacyToken = jwt.sign(
+      { sub: admin._id.toHexString(), tokenVersion: admin.tokenVersion, type: 'refresh' },
+      loadEnv().JWT_REFRESH_SECRET,
+      { expiresIn: '7d' },
+    );
+    await UserModel.updateOne(
+      { _id: admin._id },
+      {
+        $set: {
+          refreshTokenHash: crypto.createHash('sha256').update(legacyToken).digest('hex'),
+          refreshSessions: [],
+        },
+      },
+    );
+
+    const res = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', `qms_refresh_token=${legacyToken}`);
+    expect(res.status).toBe(200);
+
+    // The migrated session keeps refreshing with its new family token.
+    const again = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', refreshCookiePair(res.headers['set-cookie']));
+    expect(again.status).toBe(200);
+  });
+
+  it('applies deactivation and password change immediately despite the actor cache', async () => {
+    const adminLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'admin@mnu.edu.eg', password: 'QmsPass123!' });
+    const adminToken = adminLogin.body.data.accessToken as string;
+
+    const reviewerLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'reviewer1@mnu.edu.eg', password: 'QmsPass123!' });
+    expect(reviewerLogin.status).toBe(200);
+    const reviewerToken = reviewerLogin.body.data.accessToken as string;
+
+    // Warm the actor cache.
+    const meBefore = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${reviewerToken}`);
+    expect(meBefore.status).toBe(200);
+
+    const reviewer = await UserModel.findOne({ email: 'reviewer1@mnu.edu.eg' }).orFail();
+    const deactivate = await request(app)
+      .patch(`/api/users/${reviewer._id.toHexString()}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isActive: false });
+    expect(deactivate.status).toBe(200);
+
+    // No 20s window of stale permissions.
+    const meAfter = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${reviewerToken}`);
+    expect(meAfter.status).toBe(401);
+
+    // Password change: the fresh token (new tokenVersion) is accepted at
+    // once even though the cache held the old version.
+    const change = await request(app)
+      .patch('/api/auth/change-password')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ currentPassword: 'QmsPass123!', newPassword: 'NewQmsPass123!' });
+    expect(change.status).toBe(200);
+    const meNew = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${change.body.data.accessToken}`);
+    expect(meNew.status).toBe(200);
+    // And the pre-change token is dead immediately.
+    const meOld = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(meOld.status).toBe(401);
   });
 
   it('returns one generic invalid-credentials message for unknown and disabled accounts', async () => {

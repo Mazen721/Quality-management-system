@@ -293,6 +293,7 @@ export class UsersService {
     if (roleOrScopeChanged) {
       user.tokenVersion += 1;
       user.refreshTokenHash = null;
+    user.set('refreshSessions', []);
     }
 
     await user.save();
@@ -373,6 +374,7 @@ export class UsersService {
     if (wasActive && !input.isActive) {
       user.tokenVersion += 1;
       user.refreshTokenHash = null;
+    user.set('refreshSessions', []);
       if (user.role === USER_ROLES.REVIEWER) {
         flagged = await flagActiveReviewerSubmissions(user._id);
       }
@@ -438,6 +440,7 @@ export class UsersService {
     user.passwordHash = await bcrypt.hash(input.newPassword, BCRYPT_ROUNDS);
     user.tokenVersion += 1;
     user.refreshTokenHash = null;
+    user.set('refreshSessions', []);
     await user.save();
     invalidateActorCache(user._id.toHexString());
 

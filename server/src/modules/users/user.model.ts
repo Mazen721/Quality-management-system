@@ -65,6 +65,28 @@ const userSchema = new Schema(
       select: false,
       default: null,
     },
+    // One entry per signed-in device/browser ("session family"). Refresh
+    // rotation and reuse revocation act on a single family, so a second
+    // device — or several people sharing one demo account — never kicks
+    // the others out. `previousHash` stays acceptable for a short grace
+    // window so two tabs refreshing at the same moment both succeed.
+    refreshSessions: {
+      type: [
+        new Schema(
+          {
+            sessionId: { type: String, required: true },
+            currentHash: { type: String, required: true },
+            previousHash: { type: String, default: null },
+            previousValidUntil: { type: Date, default: null },
+            expiresAt: { type: Date, required: true },
+            lastUsedAt: { type: Date, required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      select: false,
+      default: [],
+    },
     lastLoginAt: {
       type: Date,
       default: null,

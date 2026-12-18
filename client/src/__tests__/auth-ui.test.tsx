@@ -57,14 +57,63 @@ afterEach(() => {
 });
 
 describe('Phase 2 Auth & User UI behavior', () => {
-  it('skips the refresh round trip when no session marker exists', () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+  it('renders guest immediately without a marker, then migrates a valid pre-marker session in the background', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/auth/refresh')) {
+        return jsonResponse({
+          success: true,
+          data: {
+            accessToken: 'token',
+            user: {
+              id: '1',
+              email: 'center.director@mnu.edu.eg',
+              fullNameAr: 'مدير المركز',
+              role: USER_ROLES.CENTER_ADMIN,
+              jobTitleAr: USER_JOB_TITLES_AR.CENTER_DIRECTOR,
+              facultyId: null,
+              facultyNameAr: null,
+              isActive: true,
+            },
+          },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    renderWithProviders(<BootProbe />);
+
+    // Not blocked on the refresh: guest UI renders first.
+    expect(screen.getByTestId('boot-state').textContent).toBe('guest');
+    // Valid cookie from before the marker existed -> signed in + marker set.
+    await waitFor(() => {
+      expect(screen.getByTestId('boot-state').textContent).toBe('user');
+    });
+    expect(window.localStorage.getItem('qms.hasSession')).toBe('1');
+  });
+
+  it('keeps the session marker on a transient network error during bootstrap', async () => {
+    window.localStorage.setItem('qms.hasSession', '1');
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('offline'));
+
+    renderWithProviders(<BootProbe />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('boot-state').textContent).toBe('guest');
+    });
+    // Marker survives: next load retries instead of forcing a login.
+    expect(window.localStorage.getItem('qms.hasSession')).toBe('1');
+  });
+
+  it('clears the session marker only on definitive auth rejection', async () => {
+    window.localStorage.setItem('qms.hasSession', '1');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse(
         {
           success: false,
           error: {
-            code: API_ERROR_CODES.UNAUTHENTICATED,
-            messageAr: 'غير مصرح',
+            code: API_ERROR_CODES.SESSION_REVOKED,
+            messageAr: 'انتهت الجلسة',
           },
         },
         401,
@@ -73,8 +122,10 @@ describe('Phase 2 Auth & User UI behavior', () => {
 
     renderWithProviders(<BootProbe />);
 
-    expect(screen.getByTestId('boot-state').textContent).toBe('guest');
-    expect(fetchSpy).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.getByTestId('boot-state').textContent).toBe('guest');
+    });
+    expect(window.localStorage.getItem('qms.hasSession')).toBeNull();
   });
 
   it('shows showcase demo accounts when GET /api/auth/demo-accounts succeeds and hides them on 404', async () => {
