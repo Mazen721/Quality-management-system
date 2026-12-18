@@ -39,6 +39,7 @@ export function UsersPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserDto | null>(null);
   const [resetTarget, setResetTarget] = useState<UserDto | null>(null);
+  const [resetSuccessAr, setResetSuccessAr] = useState<string | null>(null);
   const [toggleTarget, setToggleTarget] = useState<UserDto | null>(null);
   const [toggleErrorAr, setToggleErrorAr] = useState<string | null>(null);
 
@@ -115,10 +116,14 @@ export function UsersPage() {
       userId: string;
       payload: ResetUserPasswordInput;
     }) => {
-      await apiRequest(`/users/${userId}/reset-password`, {
-        method: 'POST',
-        body: payload,
-      });
+      const res = await apiRequest<{ messageAr: string }>(
+        `/users/${userId}/reset-password`,
+        {
+          method: 'POST',
+          body: payload,
+        },
+      );
+      return res.data.messageAr;
     },
   });
 
@@ -169,6 +174,15 @@ export function UsersPage() {
           <span>إضافة مستخدم</span>
         </Button>
       </div>
+
+      {resetSuccessAr ? (
+        <div
+          role="status"
+          className="rounded-[10px] border border-[#86efac] bg-[#dcfce7] px-4 py-3 text-sm font-bold text-[#14532d]"
+        >
+          {resetSuccessAr}
+        </div>
+      ) : null}
 
       <div className="qms-card overflow-hidden">
         <div className="grid gap-3 border-b border-[#e2e8f0] p-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -311,7 +325,10 @@ export function UsersPage() {
                             type="button"
                             variant="secondary"
                             size="sm"
-                            onClick={() => setResetTarget(user)}
+                            onClick={() => {
+                              setResetSuccessAr(null);
+                              setResetTarget(user);
+                            }}
                           >
                             <KeyRound className="h-4 w-4" aria-hidden="true" />
                             <span>كلمة المرور</span>
@@ -382,7 +399,10 @@ export function UsersPage() {
                       variant="secondary"
                       size="sm"
                       className="flex-1"
-                      onClick={() => setResetTarget(user)}
+                      onClick={() => {
+                              setResetSuccessAr(null);
+                              setResetTarget(user);
+                            }}
                     >
                       <KeyRound className="h-4 w-4" aria-hidden="true" />
                       <span>كلمة المرور</span>
@@ -424,7 +444,11 @@ export function UsersPage() {
         user={resetTarget}
         onClose={() => setResetTarget(null)}
         onSubmit={async (userId, payload) => {
-          await resetPasswordMutation.mutateAsync({ userId, payload });
+          const messageAr = await resetPasswordMutation.mutateAsync({
+            userId,
+            payload,
+          });
+          setResetSuccessAr(messageAr);
         }}
       />
 

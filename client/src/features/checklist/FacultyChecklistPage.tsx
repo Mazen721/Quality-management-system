@@ -537,7 +537,7 @@ export function FacultyChecklistPage({
       {showBackLink ? (
         <Link
           to="/"
-          className="mb-2 inline-flex items-center gap-1.5 font-extrabold text-navy-light hover:underline"
+          className="mb-2 inline-flex min-h-11 items-center gap-1.5 font-extrabold text-navy-light hover:underline"
         >
           → كل الكليات
         </Link>

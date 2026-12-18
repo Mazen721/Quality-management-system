@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
@@ -32,12 +33,12 @@ export function ModalSheet({
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={titleAr}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-navy-dark/55 backdrop-blur-[2px] md:items-center md:p-4"
+      className="fixed inset-0 z-[60] flex items-end justify-center bg-navy-dark/55 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur-[2px] md:items-center md:p-4"
       onClick={onClose}
     >
       <div
@@ -66,15 +67,9 @@ export function ModalSheet({
           </button>
         </div>
 
-        <div
-          className="overflow-y-auto px-5 py-4"
-          style={{
-            paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',
-          }}
-        >
-          {children}
-        </div>
+        <div className="overflow-y-auto px-5 py-4">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

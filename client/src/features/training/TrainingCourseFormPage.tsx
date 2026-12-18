@@ -13,6 +13,7 @@ import {
   type TrainingCourseStatus,
   type TrainingScope,
 } from '@qms/shared';
+import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
 import { Input, Label } from '@/components/ui/input';
 import { Select, Textarea } from '@/components/ui/form-fields';
 import { ApiClientError } from '@/lib/api-client';
@@ -145,9 +146,11 @@ export function TrainingCourseFormPage() {
 
   if (listQuery.isPending || (isEdit && courseQuery.isPending)) {
     return (
-      <p className="py-16 text-center text-base font-bold text-[#64748b]">
-        جاري التحميل…
-      </p>
+      <div className="mx-auto max-w-[860px]">
+        <div className="mb-4 h-5 w-32 animate-pulse rounded bg-[#e2e8f0]" />
+        <div className="mb-5 h-8 w-56 animate-pulse rounded bg-[#e2e8f0]" />
+        <LoadingSkeleton variant="rows" count={5} />
+      </div>
     );
   }
 

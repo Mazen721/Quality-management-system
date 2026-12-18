@@ -9,10 +9,11 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import type { AuthUserDto, LoginInput, LoginResponseDto } from '@qms/shared';
 import {
-  ApiClientError,
   apiRequest,
+  refreshAccessToken,
   registerSessionExpiredHandler,
   setAccessToken,
+  type RefreshOutcome,
 } from '@/lib/api-client';
 import { AuthContext, type AuthContextValue } from './useAuth';
 import {
@@ -20,6 +21,20 @@ import {
   hasSessionMarker,
   setSessionMarker,
 } from './session-marker';
+
+// StrictMode mounts effects twice in development. Sharing this promise keeps
+// the initial bootstrap to a single refresh request (refreshAccessToken also
+// deduplicates concurrent callers and serializes tabs with Web Locks).
+let bootstrapSessionPromise: Promise<RefreshOutcome> | null = null;
+
+function loadBootstrapSession(): Promise<RefreshOutcome> {
+  if (!bootstrapSessionPromise) {
+    bootstrapSessionPromise = refreshAccessToken().finally(() => {
+      bootstrapSessionPromise = null;
+    });
+  }
+  return bootstrapSessionPromise;
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -87,19 +102,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // while logged-out visitors render immediately.
       const blocking = hasSessionMarker();
       try {
-        const res = await apiRequest<LoginResponseDto>('/auth/refresh', {
-          method: 'POST',
-          skipAuthRefresh: true,
-        });
-        if (!cancelled && !explicitAuthActionRef.current) {
-          applySession(res.data);
-        }
-      } catch (err) {
+        const outcome = await loadBootstrapSession();
         if (cancelled) return;
-        const definitiveRejection =
-          err instanceof ApiClientError &&
-          (err.status === 401 || err.status === 403);
-        if (definitiveRejection) {
+        if (outcome.status === 'ok' && !explicitAuthActionRef.current) {
+          applySession(outcome.session);
+        } else if (
+          outcome.status === 'rejected' &&
+          !explicitAuthActionRef.current
+        ) {
           clearSession();
         }
         // Transient network/server error: keep the marker so the next

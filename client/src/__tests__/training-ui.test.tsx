@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TrainingCourseDto, TrainingListDto } from '@qms/shared';
@@ -172,5 +172,88 @@ describe('003 training UI', () => {
     expect(
       screen.getByRole('radio', { name: 'التقييم العام للدورة: 5 من 5' }),
     ).toBeTruthy();
+  });
+
+  it('hides the create button and MY_DRAFTS tab for read-only reviewers', async () => {
+    const reviewerList: TrainingListDto = {
+      courses: [LIST.courses[0]],
+      permissions: {
+        canCreate: false,
+        targetableFaculties: [],
+        canTargetUniversity: false,
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse({ success: true, data: reviewerList })),
+    );
+    renderPage(<TrainingListPage />);
+
+    expect(
+      await screen.findByText('دورة معايير الاعتماد الأكاديمي'),
+    ).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'مسوداتي' })).toBeNull();
+    expect(screen.queryByText('دورة جديدة')).toBeNull();
+    for (const label of ['الكل', 'القادمة', 'المنتهية']) {
+      expect(screen.getByRole('tab', { name: label })).toBeTruthy();
+    }
+  });
+
+  it('requires confirmation before deleting a training attachment', async () => {
+    const attachment = COURSE.attachments[0];
+    const deletableCourse: TrainingCourseDto = {
+      ...COURSE,
+      permissions: {
+        ...COURSE.permissions,
+        canEdit: true,
+        canDelete: true,
+        canUploadAttachments: true,
+      },
+      attachments: [{ ...attachment, canDelete: true }],
+    };
+    let deleteCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (
+          init?.method === 'DELETE' &&
+          url.includes(`/training/courses/${COURSE_ID}/attachments/${attachment.id}`)
+        ) {
+          deleteCalls += 1;
+          return jsonResponse({
+            success: true,
+            data: { ...deletableCourse, attachments: [] },
+          });
+        }
+        return jsonResponse({ success: true, data: deletableCourse });
+      }),
+    );
+    renderPage(
+      <Routes>
+        <Route path="/training/:courseId" element={<TrainingCoursePage />} />
+      </Routes>,
+      `/training/${COURSE_ID}`,
+    );
+
+    expect(await screen.findByText('تقرير-الورشة.pdf')).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'حذف تقرير-الورشة.pdf' }),
+    );
+    expect(screen.getByText('تأكيد حذف المرفق')).toBeTruthy();
+    expect(deleteCalls).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'إلغاء' }));
+    expect(screen.queryByText('تأكيد حذف المرفق')).toBeNull();
+    expect(deleteCalls).toBe(0);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'حذف تقرير-الورشة.pdf' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'حذف المرفق' }));
+    await waitFor(() => expect(deleteCalls).toBe(1));
+    await waitFor(() =>
+      expect(screen.queryByText('تأكيد حذف المرفق')).toBeNull(),
+    );
   });
 });

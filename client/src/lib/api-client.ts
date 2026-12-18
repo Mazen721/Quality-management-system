@@ -1,4 +1,8 @@
-import { API_ERROR_CODES, type ApiErrorCode } from '@qms/shared';
+import {
+  API_ERROR_CODES,
+  type ApiErrorCode,
+  type LoginResponseDto,
+} from '@qms/shared';
 
 export interface ApiPaginationMeta {
   page: number;
@@ -47,8 +51,9 @@ const API_BASE_URL =
   import.meta.env.VITE_API_URL?.replace(/\/+$/, '') || '/api';
 
 let inMemoryAccessToken: string | null = null;
+
 export type RefreshOutcome =
-  | { status: 'ok'; accessToken: string }
+  | { status: 'ok'; accessToken: string; session: LoginResponseDto }
   // Server definitively rejected the refresh cookie (401/403): session gone.
   | { status: 'rejected' }
   // Network error / 5xx: session may still be valid; never treat as logout.
@@ -90,40 +95,84 @@ export function registerSessionExpiredHandler(handler: () => void): void {
   sessionExpiredHandler = handler;
 }
 
+async function requestSessionRefresh(): Promise<RefreshOutcome> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        setAccessToken(null);
+        return { status: 'rejected' };
+      }
+      return { status: 'transient' };
+    }
+    const json = (await response.json()) as ApiSuccessResponse<LoginResponseDto>;
+    setAccessToken(json.data.accessToken);
+    return {
+      status: 'ok',
+      accessToken: json.data.accessToken,
+      session: json.data,
+    };
+  } catch {
+    // Network failure: keep whatever session state we had. Clearing the
+    // session marker here would kick a still-signed-in user to login
+    // after a single dropped connection.
+    return { status: 'transient' };
+  }
+}
+
+async function requestSessionRefreshWithTabLock(): Promise<RefreshOutcome> {
+  const lockManager =
+    typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (lockManager) {
+    try {
+      const lockedResult = lockManager.request('qms-auth-refresh', () =>
+        requestSessionRefresh(),
+      );
+      return await lockedResult;
+    } catch {
+      // Web Locks may be unavailable on restricted origins; refresh still
+      // works in-tab without cross-tab serialization.
+      return requestSessionRefresh();
+    }
+  }
+  return requestSessionRefresh();
+}
+
+/**
+ * Single-flight refresh shared by bootstrap and 401 retries. Distinguishes
+ * definitive auth rejection (401/403) from transient network/server errors so
+ * temporary hiccups never clear the session. The in-tab promise deduplicates
+ * concurrent callers, and the Web Locks API serializes refreshes across tabs
+ * so cookie rotation avoids racing across windows.
+ */
 export async function refreshAccessToken(): Promise<RefreshOutcome> {
   if (refreshPromise) {
     return refreshPromise;
   }
 
-  refreshPromise = (async (): Promise<RefreshOutcome> => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-      if (!response.ok) {
-        if (response.status === 401 || response.status === 403) {
-          setAccessToken(null);
-          return { status: 'rejected' };
-        }
-        return { status: 'transient' };
-      }
-      const json = (await response.json()) as ApiSuccessResponse<{
-        accessToken: string;
-      }>;
-      setAccessToken(json.data.accessToken);
-      return { status: 'ok', accessToken: json.data.accessToken };
-    } catch {
-      // Network failure: keep whatever session state we had. Clearing the
-      // session marker here would kick a still-signed-in user to login
-      // after a single dropped connection.
-      return { status: 'transient' };
-    } finally {
-      refreshPromise = null;
-    }
-  })();
+  refreshPromise = requestSessionRefreshWithTabLock().finally(() => {
+    refreshPromise = null;
+  });
 
   return refreshPromise;
+}
+
+/**
+ * Retry policy for React Query: one retry for transient failures, never for
+ * 4xx responses (the request needs a different input, session, or permission).
+ */
+export function shouldRetryApiRequest(
+  failureCount: number,
+  error: unknown,
+): boolean {
+  const isNonRetryableClientError =
+    error instanceof ApiClientError &&
+    error.status >= 400 &&
+    error.status < 500;
+  return failureCount < 1 && !isNonRetryableClientError;
 }
 
 export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {

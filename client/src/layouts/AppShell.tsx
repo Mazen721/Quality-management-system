@@ -136,7 +136,7 @@ function DesktopTopBar({
               <button
                 type="button"
                 onClick={onOpenMoreSheet}
-                className="inline-flex items-center gap-2 rounded-full bg-navy-light px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-navy-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+                className="inline-flex min-h-11 items-center gap-2 rounded-full bg-navy-light px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-navy-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
               >
                 <User className="h-4 w-4 text-gold-light" aria-hidden="true" />
                 <span className="max-w-[160px] truncate">{user.fullNameAr}</span>

@@ -30,10 +30,11 @@ export function useNotificationUnreadCountQuery(): NotificationUnreadCountQuery 
     queryFn: fetchUnreadNotificationsCount,
     staleTime: 30_000,
     // Plain REST polling (no Socket.io): the backend runs as a Vercel
-    // serverless function. Poll slowly and pause while the tab is hidden.
-    refetchInterval: 60_000,
+    // serverless function. Poll every 30s, pause while hidden, and refresh
+    // promptly when the tab regains focus.
+    refetchInterval: 30_000,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
   });
 }
 

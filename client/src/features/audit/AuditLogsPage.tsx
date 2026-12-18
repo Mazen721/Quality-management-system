@@ -22,7 +22,7 @@ import { EmptyStateCard } from '@/components/shared/EmptyStateCard';
 import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/form-fields';
-import { Input } from '@/components/ui/input';
+import { Input, Label } from '@/components/ui/input';
 import { ModalSheet } from '@/components/ui/modal-sheet';
 import { formatArabicDateTime } from '@/features/events/event-formatters';
 import { ApiClientError, apiFetchBlob, apiRequest } from '@/lib/api-client';
@@ -217,7 +217,7 @@ export function AuditLogsPage() {
 
       <section className="qms-card overflow-hidden">
         <div className="space-y-3 border-b border-[#e2e8f0] p-4">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-2 lg:grid-cols-4">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748b]"
@@ -289,25 +289,31 @@ export function AuditLogsPage() {
               placeholder="رمز الإجراء (مثل: EVENT_CREATED)"
             />
 
-            <Input
-              type="date"
-              aria-label="من تاريخ"
-              value={fromDate}
-              onChange={(e) => {
-                setFromDate(e.target.value);
-                setPage(1);
-              }}
-            />
+            <div>
+              <Label htmlFor="audit-from-date">من تاريخ</Label>
+              <Input
+                id="audit-from-date"
+                type="date"
+                value={fromDate}
+                onChange={(e) => {
+                  setFromDate(e.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
 
-            <Input
-              type="date"
-              aria-label="إلى تاريخ"
-              value={toDate}
-              onChange={(e) => {
-                setToDate(e.target.value);
-                setPage(1);
-              }}
-            />
+            <div>
+              <Label htmlFor="audit-to-date">إلى تاريخ</Label>
+              <Input
+                id="audit-to-date"
+                type="date"
+                value={toDate}
+                onChange={(e) => {
+                  setToDate(e.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
 
             <Button
               type="button"

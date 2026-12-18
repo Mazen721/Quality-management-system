@@ -21,12 +21,15 @@ import {
   TRAINING_AUDIENCE_LABELS_AR,
   TRAINING_COURSE_STATUSES,
   TRAINING_EVALUATION_QUESTIONS,
+  type TrainingAttachmentDto,
   type TrainingAttachmentKind,
   type TrainingCourseDto,
   type TrainingEvaluationQuestionKey,
 } from '@qms/shared';
 import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
+import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/form-fields';
+import { ModalSheet } from '@/components/ui/modal-sheet';
 import { ApiClientError } from '@/lib/api-client';
 import {
   deleteTrainingAttachment,
@@ -46,6 +49,65 @@ import {
 
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof ApiClientError ? err.messageAr : fallback;
+}
+
+function AttachmentDeleteConfirmModal({
+  attachment,
+  errorAr,
+  isDeleting,
+  onCancel,
+  onConfirm,
+}: {
+  attachment: TrainingAttachmentDto | null;
+  errorAr: string | null;
+  isDeleting: boolean;
+  onCancel: () => void;
+  onConfirm: (attachment: TrainingAttachmentDto) => void;
+}) {
+  return (
+    <ModalSheet
+      open={Boolean(attachment)}
+      onClose={() => {
+        if (!isDeleting) onCancel();
+      }}
+      titleAr="تأكيد حذف المرفق"
+    >
+      {attachment ? (
+        <div className="space-y-4">
+          <p className="text-sm leading-relaxed text-[#334155]">
+            هل أنت متأكد من حذف «{attachment.originalFilename}»؟ لا يمكن التراجع
+            عن هذا الإجراء.
+          </p>
+          {errorAr ? (
+            <div
+              role="alert"
+              className="rounded-[10px] border border-[#fca5a5] bg-[#fee2e2] px-3.5 py-2.5 text-sm text-[#7f1d1d]"
+            >
+              {errorAr}
+            </div>
+          ) : null}
+          <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={isDeleting}
+              onClick={onCancel}
+            >
+              إلغاء
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={isDeleting}
+              onClick={() => onConfirm(attachment)}
+            >
+              {isDeleting ? 'جاري الحذف...' : 'حذف المرفق'}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </ModalSheet>
+  );
 }
 
 function RatingPicker({
@@ -69,7 +131,7 @@ function RatingPicker({
             aria-checked={value === rating}
             aria-label={`${labelAr}: ${rating} من 5`}
             onClick={() => onChange(rating)}
-            className="rounded-lg p-1 hover:bg-navy-tint"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg hover:bg-navy-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
           >
             <Star
               className={
@@ -109,6 +171,8 @@ export function TrainingCoursePage() {
   const [notesAr, setNotesAr] = useState('');
   const [actionErrorAr, setActionErrorAr] = useState<string | null>(null);
   const [noticeAr, setNoticeAr] = useState<string | null>(null);
+  const [pendingAttachmentDelete, setPendingAttachmentDelete] =
+    useState<TrainingAttachmentDto | null>(null);
 
   const courseQuery = useQuery({
     queryKey: ['training-course', courseId],
@@ -165,11 +229,19 @@ export function TrainingCoursePage() {
       deleteTrainingAttachment(courseId!, attachmentId),
     onSuccess: (course) => {
       applyCourse(course);
+      setPendingAttachmentDelete(null);
+      setActionErrorAr(null);
       setNoticeAr('المرفق اتحذف.');
     },
     onError: (err) =>
       setActionErrorAr(errorMessage(err, 'تعذر حذف المرفق.')),
   });
+
+  const requestAttachmentDelete = (attachment: TrainingAttachmentDto) => {
+    setActionErrorAr(null);
+    setNoticeAr(null);
+    setPendingAttachmentDelete(attachment);
+  };
 
   const evaluateMutation = useMutation({
     mutationFn: () =>
@@ -202,7 +274,7 @@ export function TrainingCoursePage() {
         </p>
         <Link
           to="/training"
-          className="mt-4 inline-block rounded-[11px] bg-navy px-5 py-2.5 font-extrabold text-white hover:bg-navy-light"
+          className="mt-4 inline-flex min-h-11 items-center rounded-[11px] bg-navy px-5 py-2.5 font-extrabold text-white hover:bg-navy-light"
         >
           الرجوع للتدريب
         </Link>
@@ -232,7 +304,7 @@ export function TrainingCoursePage() {
     <div className="mx-auto max-w-[980px]">
       <Link
         to="/training"
-        className="mb-4 inline-flex items-center gap-2 font-bold text-navy hover:underline"
+        className="mb-4 inline-flex min-h-11 items-center gap-2 font-bold text-navy hover:underline"
       >
         <ArrowRight className="h-4 w-4" aria-hidden="true" />
         الرجوع للتدريب
@@ -406,10 +478,8 @@ export function TrainingCoursePage() {
                       type="button"
                       aria-label={`حذف ${photo.originalFilename}`}
                       disabled={deleteAttachmentMutation.isPending}
-                      onClick={() =>
-                        deleteAttachmentMutation.mutate(photo.id)
-                      }
-                      className="rounded-lg p-1.5 text-[#be123c] hover:bg-[#fff1f2] disabled:opacity-60"
+                      onClick={() => requestAttachmentDelete(photo)}
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#be123c] hover:bg-[#fff1f2] disabled:opacity-60"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -432,7 +502,7 @@ export function TrainingCoursePage() {
                   <button
                     type="button"
                     onClick={() => openAttachment(doc.id)}
-                    className="break-all text-start font-bold text-navy hover:underline"
+                    className="inline-flex min-h-11 items-center break-all text-start font-bold text-navy hover:underline"
                   >
                     {doc.originalFilename}
                   </button>
@@ -449,8 +519,8 @@ export function TrainingCoursePage() {
                     type="button"
                     aria-label={`حذف ${doc.originalFilename}`}
                     disabled={deleteAttachmentMutation.isPending}
-                    onClick={() => deleteAttachmentMutation.mutate(doc.id)}
-                    className="rounded-lg p-2 text-[#be123c] hover:bg-[#fff1f2] disabled:opacity-60"
+                    onClick={() => requestAttachmentDelete(doc)}
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#be123c] hover:bg-[#fff1f2] disabled:opacity-60"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -621,6 +691,16 @@ export function TrainingCoursePage() {
           </p>
         ) : null}
       </section>
+
+      <AttachmentDeleteConfirmModal
+        attachment={pendingAttachmentDelete}
+        errorAr={actionErrorAr}
+        isDeleting={deleteAttachmentMutation.isPending}
+        onCancel={() => setPendingAttachmentDelete(null)}
+        onConfirm={(attachment) =>
+          deleteAttachmentMutation.mutate(attachment.id)
+        }
+      />
     </div>
   );
 }

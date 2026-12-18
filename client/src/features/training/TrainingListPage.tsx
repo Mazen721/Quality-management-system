@@ -73,6 +73,11 @@ export function TrainingListPage() {
 
   const { courses, permissions } = listQuery.data.data;
   const meta = listQuery.data.meta;
+  const visibleFilters = permissions.canCreate
+    ? FILTERS
+    : FILTERS.filter(
+        (item) => item.value !== TRAINING_LIST_FILTERS.MY_DRAFTS,
+      );
 
   return (
     <div className="mx-auto max-w-[1180px]">
@@ -101,7 +106,7 @@ export function TrainingListPage() {
         role="tablist"
         aria-label="تصفية الدورات"
       >
-        {FILTERS.map((item) => (
+        {visibleFilters.map((item) => (
           <button
             key={item.value}
             type="button"
@@ -113,8 +118,8 @@ export function TrainingListPage() {
             }}
             className={
               filter === item.value
-                ? 'rounded-full bg-navy px-4 py-2 text-sm font-extrabold text-white'
-                : 'rounded-full border border-[#e2e8f0] bg-white px-4 py-2 text-sm font-bold text-navy hover:bg-navy-tint'
+                ? 'inline-flex min-h-11 items-center justify-center rounded-full bg-navy px-4 py-2 text-sm font-extrabold text-white'
+                : 'inline-flex min-h-11 items-center justify-center rounded-full border border-[#e2e8f0] bg-white px-4 py-2 text-sm font-bold text-navy hover:bg-navy-tint'
             }
           >
             {item.labelAr}

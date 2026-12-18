@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   cleanup,
@@ -12,12 +13,15 @@ import {
   API_ERROR_CODES,
   USER_JOB_TITLES_AR,
   USER_ROLES,
+  type AuthUserDto,
   type FacultyDto,
 } from '@qms/shared';
 import { AuthProvider } from '@/features/auth/AuthContext';
 import { useAuth } from '@/features/auth/useAuth';
 import { LoginPage } from '@/features/auth/LoginPage';
+import { SESSION_MARKER_STORAGE_KEY } from '@/features/auth/session-marker';
 import { UserFormModal } from '@/features/users/UserFormModal';
+import { setAccessToken } from '@/lib/api-client';
 
 function renderWithProviders(ui: React.ReactElement) {
   const queryClient = new QueryClient({
@@ -52,11 +56,64 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 afterEach(() => {
   cleanup();
+  setAccessToken(null);
   window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
+const SESSION_USER: AuthUserDto = {
+  id: '507f1f77bcf86cd799439011',
+  fullNameAr: 'أ.د. سلوى عبد الرحمن حسن',
+  email: 'center.director@mnu.edu.eg',
+  role: USER_ROLES.CENTER_ADMIN,
+  jobTitleAr: USER_JOB_TITLES_AR.CENTER_DIRECTOR,
+  facultyId: null,
+  faculty: null,
+  isActive: true,
+  lastLoginAt: null,
+};
+
 describe('Phase 2 Auth & User UI behavior', () => {
+  it('single-flights bootstrap refresh when StrictMode mounts effects twice', async () => {
+    window.localStorage.setItem(SESSION_MARKER_STORAGE_KEY, '1');
+    let refreshCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/auth/refresh')) {
+        refreshCalls += 1;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return jsonResponse({
+          success: true,
+          data: {
+            accessToken: 'fresh-access-token',
+            user: SESSION_USER,
+          },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <StrictMode>
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter>
+            <AuthProvider>
+              <BootProbe />
+            </AuthProvider>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </StrictMode>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('boot-state').textContent).toBe('user');
+    });
+    expect(refreshCalls).toBe(1);
+  });
+
   it('renders guest immediately without a marker, then migrates a valid pre-marker session in the background', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -65,16 +122,7 @@ describe('Phase 2 Auth & User UI behavior', () => {
           success: true,
           data: {
             accessToken: 'token',
-            user: {
-              id: '1',
-              email: 'center.director@mnu.edu.eg',
-              fullNameAr: 'مدير المركز',
-              role: USER_ROLES.CENTER_ADMIN,
-              jobTitleAr: USER_JOB_TITLES_AR.CENTER_DIRECTOR,
-              facultyId: null,
-              facultyNameAr: null,
-              isActive: true,
-            },
+            user: SESSION_USER,
           },
         });
       }
@@ -89,11 +137,11 @@ describe('Phase 2 Auth & User UI behavior', () => {
     await waitFor(() => {
       expect(screen.getByTestId('boot-state').textContent).toBe('user');
     });
-    expect(window.localStorage.getItem('qms.hasSession')).toBe('1');
+    expect(window.localStorage.getItem(SESSION_MARKER_STORAGE_KEY)).toBe('1');
   });
 
   it('keeps the session marker on a transient network error during bootstrap', async () => {
-    window.localStorage.setItem('qms.hasSession', '1');
+    window.localStorage.setItem(SESSION_MARKER_STORAGE_KEY, '1');
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('offline'));
 
     renderWithProviders(<BootProbe />);
@@ -102,11 +150,11 @@ describe('Phase 2 Auth & User UI behavior', () => {
       expect(screen.getByTestId('boot-state').textContent).toBe('guest');
     });
     // Marker survives: next load retries instead of forcing a login.
-    expect(window.localStorage.getItem('qms.hasSession')).toBe('1');
+    expect(window.localStorage.getItem(SESSION_MARKER_STORAGE_KEY)).toBe('1');
   });
 
   it('clears the session marker only on definitive auth rejection', async () => {
-    window.localStorage.setItem('qms.hasSession', '1');
+    window.localStorage.setItem(SESSION_MARKER_STORAGE_KEY, '1');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse(
         {
@@ -125,7 +173,7 @@ describe('Phase 2 Auth & User UI behavior', () => {
     await waitFor(() => {
       expect(screen.getByTestId('boot-state').textContent).toBe('guest');
     });
-    expect(window.localStorage.getItem('qms.hasSession')).toBeNull();
+    expect(window.localStorage.getItem(SESSION_MARKER_STORAGE_KEY)).toBeNull();
   });
 
   it('shows showcase demo accounts when GET /api/auth/demo-accounts succeeds and hides them on 404', async () => {
