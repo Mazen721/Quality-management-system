@@ -113,6 +113,12 @@ function rejectAuditLogMutation(): never {
   throw new ImmutableAuditLogError();
 }
 
+auditLogSchema.pre('save', function () {
+  if (!this.isNew) {
+    rejectAuditLogMutation();
+  }
+});
+
 auditLogSchema.pre(
   ['updateOne', 'deleteOne'],
   { document: true, query: true },

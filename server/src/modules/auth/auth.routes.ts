@@ -5,7 +5,12 @@ import {
   loginSchema,
 } from '@qms/shared';
 import { authenticateJwt } from '../../middlewares/auth.middleware.js';
-import { authCredentialRateLimiter } from '../../middlewares/rateLimiter.js';
+import {
+  authRateLimiter,
+  changePasswordRateLimiter,
+  loginRateLimiter,
+  refreshRateLimiter,
+} from '../../middlewares/rateLimiter.js';
 import { validateRequest } from '../../middlewares/validateRequest.js';
 import {
   changePasswordController,
@@ -21,19 +26,22 @@ import {
 
 export const authRouter = Router();
 
+// Broad auth cap with /me explicitly excluded inside authRateLimiter.
+authRouter.use(authRateLimiter);
+
 authRouter.post(
   '/login',
-  authCredentialRateLimiter,
+  loginRateLimiter,
   validateRequest({ body: loginSchema }),
   loginController,
 );
-authRouter.post('/refresh', refreshController);
+authRouter.post('/refresh', refreshRateLimiter, refreshController);
 authRouter.post('/logout', authenticateJwt, logoutController);
 authRouter.get('/me', authenticateJwt, meController);
 authRouter.patch(
   '/change-password',
   authenticateJwt,
-  authCredentialRateLimiter,
+  changePasswordRateLimiter,
   validateRequest({ body: changePasswordSchema }),
   changePasswordController,
 );
@@ -41,7 +49,7 @@ authRouter.patch(
 authRouter.get('/demo-accounts', listDemoAccountsController);
 authRouter.post(
   '/demo-login',
-  authCredentialRateLimiter,
+  loginRateLimiter,
   validateRequest({ body: demoLoginSchema }),
   demoLoginController,
 );

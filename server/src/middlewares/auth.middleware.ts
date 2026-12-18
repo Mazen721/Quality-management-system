@@ -28,6 +28,51 @@ export interface AuthenticatedActor {
   facultyObjectId: Types.ObjectId | null;
 }
 
+interface CachedActorEntry {
+  actor: AuthenticatedActor;
+  tokenVersion: number;
+  expiresAt: number;
+}
+
+const ACTOR_CACHE_TTL_MS = 20_000;
+const ACTOR_CACHE_MAX_ENTRIES = 5_000;
+const actorCache = new Map<string, CachedActorEntry>();
+
+/** Invalidate one or all cached actors (call after disable/role/password changes). */
+export function invalidateActorCache(userId?: string): void {
+  if (userId) {
+    actorCache.delete(userId);
+    return;
+  }
+  actorCache.clear();
+}
+
+function getCachedActor(userId: string): CachedActorEntry | null {
+  const entry = actorCache.get(userId);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    actorCache.delete(userId);
+    return null;
+  }
+  return entry;
+}
+
+function setCachedActor(
+  userId: string,
+  actor: AuthenticatedActor,
+  tokenVersion: number,
+): void {
+  if (actorCache.size >= ACTOR_CACHE_MAX_ENTRIES) {
+    const oldestKey = actorCache.keys().next().value as string | undefined;
+    if (oldestKey) actorCache.delete(oldestKey);
+  }
+  actorCache.set(userId, {
+    actor,
+    tokenVersion,
+    expiresAt: Date.now() + ACTOR_CACHE_TTL_MS,
+  });
+}
+
 function extractBearerToken(authHeader: string | undefined): string | null {
   if (!authHeader) return null;
   const [scheme, token] = authHeader.split(' ');
@@ -70,11 +115,30 @@ export async function authenticateJwt(
       });
     }
 
-    const user = await UserModel.findById(decoded.sub).select(
-      'email fullNameAr role jobTitleAr facultyId isActive tokenVersion',
-    );
+    const cached = getCachedActor(decoded.sub);
+    if (cached) {
+      if (cached.tokenVersion !== decoded.tokenVersion) {
+        actorCache.delete(decoded.sub);
+        throw new AppError({
+          statusCode: 401,
+          code: API_ERROR_CODES.SESSION_REVOKED,
+          messageAr:
+            'تم إنهاء الجلسة أو تعطيل الحساب؛ يرجى تسجيل الدخول مجدداً.',
+        });
+      }
+      req.actor = cached.actor;
+      next();
+      return;
+    }
+
+    const user = await UserModel.findById(decoded.sub)
+      .select(
+        'email fullNameAr role jobTitleAr facultyId isActive tokenVersion',
+      )
+      .lean();
 
     if (!user || !user.isActive || user.tokenVersion !== decoded.tokenVersion) {
+      actorCache.delete(decoded.sub);
       throw new AppError({
         statusCode: 401,
         code: API_ERROR_CODES.SESSION_REVOKED,
@@ -87,7 +151,7 @@ export async function authenticateJwt(
       ? (user.facultyId as Types.ObjectId)
       : null;
 
-    req.actor = {
+    const actor: AuthenticatedActor = {
       id: user._id.toHexString(),
       objectId: user._id,
       email: user.email,
@@ -97,6 +161,8 @@ export async function authenticateJwt(
       facultyId: facultyObjectId ? facultyObjectId.toHexString() : null,
       facultyObjectId,
     };
+    setCachedActor(decoded.sub, actor, user.tokenVersion);
+    req.actor = actor;
 
     next();
   } catch (err) {

@@ -28,8 +28,27 @@ import { TrainingCourseModel } from '../modules/training/training-course.model.j
 import { TrainingEvaluationModel } from '../modules/training/training-evaluation.model.js';
 import { getStorageProvider } from '../providers/storage/storage.provider.js';
 
-const DEFAULT_SEED_PASSWORD = 'QmsPass123!';
-const BCRYPT_ROUNDS = 12;
+// Dev/test-only fallback. Production seeding requires SEED_DEFAULT_PASSWORD
+// to be supplied explicitly via the environment.
+const DEV_FALLBACK_SEED_PASSWORD = 'QmsPass123!';
+const BCRYPT_ROUNDS = 10;
+
+export function resolveSeedPassword(override?: string): string {
+  const configured = (
+    override ??
+    process.env.SEED_DEFAULT_PASSWORD ??
+    ''
+  ).trim();
+  if (configured) {
+    return configured;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'SEED_DEFAULT_PASSWORD must be set explicitly when seeding in production.',
+    );
+  }
+  return DEV_FALLBACK_SEED_PASSWORD;
+}
 
 interface SeedFacultyDef {
   code: string;
@@ -151,12 +170,13 @@ const SEED_USERS: readonly SeedUserDef[] = [
 ];
 
 export async function seedInstitutionalData(
-  password = DEFAULT_SEED_PASSWORD,
+  passwordInput?: string,
 ): Promise<{
   facultiesCount: number;
   programsCount: number;
   usersCount: number;
 }> {
+  const password = resolveSeedPassword(passwordInput);
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
   const sysAdminDef = SEED_USERS[0];
@@ -316,7 +336,7 @@ function hashCode(text: string): number {
   return hash;
 }
 
-/** Arts faculty: light demo mix (8/18 approved, 11/18 filled). */
+/** Arts faculty: light demo mix (8/18 approved, 12/18 filled). */
 const ARTS_PATTERN: Record<string, ChecklistStatus> = {
   'faculty-strategic-plan|': CHECKLIST_STATUSES.APPROVED,
   'undergrad-bylaw|': CHECKLIST_STATUSES.APPROVED,
@@ -343,8 +363,9 @@ const TARGET_APPROVED_FRACTION: Record<string, number> = {
 };
 
 export async function seedChecklistDemoData(
-  password = DEFAULT_SEED_PASSWORD,
+  passwordInput?: string,
 ): Promise<{ filledSlots: number }> {
+  const password = resolveSeedPassword(passwordInput);
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
   const sysAdmin = await UserModel.findOne({ email: 'admin@mnu.edu.eg' }).orFail();
   const centre = await UserModel.findOne({

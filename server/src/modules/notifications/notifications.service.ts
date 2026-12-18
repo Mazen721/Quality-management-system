@@ -163,22 +163,63 @@ async function findActiveUsersByIds(
     .lean<RecipientUser[]>();
 }
 
-async function countUnreadForRecipient(
-  userId: Types.ObjectId,
-  role: UserRole,
+interface UnreadAggregateRow {
+  _id: Types.ObjectId;
+  count: number;
+}
+
+async function aggregateUnreadCounts(
+  recipients: readonly RecipientUser[],
   hiddenEventIds: readonly Types.ObjectId[],
-): Promise<number> {
-  const filter: Record<string, unknown> = {
-    recipientUserId: userId,
-    isRead: false,
-  };
-  if (role !== USER_ROLES.CENTER_ADMIN && hiddenEventIds.length > 0) {
-    filter.$or = [
-      { eventId: null },
-      { eventId: { $nin: hiddenEventIds } },
-    ];
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (recipients.length === 0) return counts;
+
+  const centerAdminIds = recipients
+    .filter((recipient) => recipient.role === USER_ROLES.CENTER_ADMIN)
+    .map((recipient) => recipient._id);
+  const otherIds = recipients
+    .filter((recipient) => recipient.role !== USER_ROLES.CENTER_ADMIN)
+    .map((recipient) => recipient._id);
+
+  const aggregations: Array<Promise<UnreadAggregateRow[]>> = [];
+  if (centerAdminIds.length > 0) {
+    aggregations.push(
+      NotificationModel.aggregate<UnreadAggregateRow>([
+        {
+          $match: {
+            recipientUserId: { $in: centerAdminIds },
+            isRead: false,
+          },
+        },
+        { $group: { _id: '$recipientUserId', count: { $sum: 1 } } },
+      ]),
+    );
   }
-  return NotificationModel.countDocuments(filter);
+  if (otherIds.length > 0) {
+    const match: Record<string, unknown> = {
+      recipientUserId: { $in: otherIds },
+      isRead: false,
+    };
+    if (hiddenEventIds.length > 0) {
+      match.$or = [
+        { eventId: null },
+        { eventId: { $nin: hiddenEventIds } },
+      ];
+    }
+    aggregations.push(
+      NotificationModel.aggregate<UnreadAggregateRow>([
+        { $match: match },
+        { $group: { _id: '$recipientUserId', count: { $sum: 1 } } },
+      ]),
+    );
+  }
+
+  const groups = await Promise.all(aggregations);
+  for (const row of groups.flat()) {
+    counts.set(row._id.toHexString(), row.count);
+  }
+  return counts;
 }
 
 async function deliverNotificationEmails(
@@ -263,26 +304,30 @@ async function dispatchNotifications(
     })),
   );
 
-  const hiddenEventIds = await getHiddenEventIds();
-  await Promise.all(
-    docs.map(async (doc, idx) => {
+  // Per-recipient unread counts are only needed for live Socket.IO payloads;
+  // skip them entirely when no socket server is active, and batch the
+  // counters with a single $group aggregation instead of N+1 counts.
+  if (SocketProvider.isSocketServerActive()) {
+    const hiddenEventIds = await getHiddenEventIds();
+    const unreadByRecipient = await aggregateUnreadCounts(
+      request.recipients,
+      hiddenEventIds,
+    );
+    for (const [idx, doc] of docs.entries()) {
       const recipient = request.recipients[idx];
-      const unreadCount = await countUnreadForRecipient(
-        recipient._id,
-        recipient.role,
-        hiddenEventIds,
-      );
-      SocketProvider.emitNotificationNew(recipient._id.toHexString(), {
+      if (!recipient) continue;
+      const recipientId = recipient._id.toHexString();
+      SocketProvider.emitNotificationNew(recipientId, {
         notificationId: doc._id.toHexString(),
         type: request.type,
         titleAr: doc.titleAr,
         bodyAr: doc.bodyAr,
         actionPath: doc.actionPath,
         createdAt: doc.createdAt.toISOString(),
-        unreadCount,
+        unreadCount: unreadByRecipient.get(recipientId) ?? 0,
       });
-    }),
-  );
+    }
+  }
 
   const emailEntries = docs.map((doc, idx) => ({
     notificationId: doc._id,
@@ -340,6 +385,20 @@ export class NotificationsService {
       },
       meta: buildPaginationMeta(query.page, query.limit, total),
     };
+  }
+
+  static async getUnreadCount(
+    actor: AuthenticatedActor,
+  ): Promise<{ unreadCount: number }> {
+    const visibleFilter = await buildVisibleNotificationFilter(
+      actor.objectId,
+      actor.role,
+    );
+    const unreadCount = await NotificationModel.countDocuments({
+      ...visibleFilter,
+      isRead: false,
+    });
+    return { unreadCount };
   }
 
   static async markAsRead(

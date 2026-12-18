@@ -20,6 +20,20 @@ export class NotificationsController {
     }
   }
 
+  static async unreadCount(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      const result = await NotificationsService.getUnreadCount(actor);
+      sendSuccess(res, result);
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async markRead(
     req: Request,
     res: Response,

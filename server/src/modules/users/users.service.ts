@@ -16,7 +16,10 @@ import {
   type UserListQuery,
   type UserRole,
 } from '@qms/shared';
-import type { AuthenticatedActor } from '../../middlewares/auth.middleware.js';
+import {
+  invalidateActorCache,
+  type AuthenticatedActor,
+} from '../../middlewares/auth.middleware.js';
 import { SocketProvider } from '../../providers/socket/socket.provider.js';
 import { buildPaginationMeta, type PaginationMeta } from '../../utils/api-response.js';
 import { AppError } from '../../utils/app-error.js';
@@ -26,7 +29,7 @@ import { NotificationsService } from '../notifications/notifications.service.js'
 import { mapUserToDto, type UserMapperInput } from './user.mapper.js';
 import { UserModel } from './user.model.js';
 
-const BCRYPT_ROUNDS = 12;
+const BCRYPT_ROUNDS = 10;
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -293,6 +296,7 @@ export class UsersService {
     }
 
     await user.save();
+    invalidateActorCache(user._id.toHexString());
 
     if (roleOrScopeChanged) {
       SocketProvider.emitAuthSessionRevoked(
@@ -375,6 +379,7 @@ export class UsersService {
     }
 
     await user.save();
+    invalidateActorCache(user._id.toHexString());
 
     if (wasActive && !input.isActive) {
       SocketProvider.emitAuthSessionRevoked(
@@ -434,6 +439,7 @@ export class UsersService {
     user.tokenVersion += 1;
     user.refreshTokenHash = null;
     await user.save();
+    invalidateActorCache(user._id.toHexString());
 
     SocketProvider.emitAuthSessionRevoked(
       user._id.toHexString(),

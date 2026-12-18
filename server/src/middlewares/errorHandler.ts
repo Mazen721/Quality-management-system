@@ -1,8 +1,10 @@
 import type { ErrorRequestHandler, Request, Response } from 'express';
 import { API_ERROR_CODES } from '@qms/shared';
 import { ZodError } from 'zod';
+import { getRequestId } from './requestId.middleware.js';
 import { sendError } from '../utils/api-response.js';
 import { AppError, formatZodIssues } from '../utils/app-error.js';
+import { logger } from '../utils/logger.js';
 
 export function notFoundHandler(_req: Request, res: Response): void {
   sendError(res, {
@@ -14,7 +16,7 @@ export function notFoundHandler(_req: Request, res: Response): void {
 
 export const errorHandler: ErrorRequestHandler = (
   err: unknown,
-  _req: Request,
+  req: Request,
   res: Response,
   _next,
 ): void => {
@@ -76,7 +78,12 @@ export const errorHandler: ErrorRequestHandler = (
     return;
   }
 
-  console.error('[server-error]', err);
+  logger.error('Unhandled server error', {
+    requestId: getRequestId(res),
+    method: req.method,
+    path: req.originalUrl,
+    error: err,
+  });
   sendError(res, {
     statusCode: 500,
     code: API_ERROR_CODES.INTERNAL_ERROR,

@@ -4,14 +4,31 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
 import { API_ERROR_CODES } from '@qms/shared';
 import { loadEnv } from '../../config/env.js';
 import { AppError } from '../../utils/app-error.js';
+import { logger } from '../../utils/logger.js';
 import type {
   IStorageProvider,
   StoragePutResult,
   StorageStatResult,
 } from './storage.interface.js';
+
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+// Works from both src/providers/storage and dist/providers/storage builds.
+const serverPackageRoot = path.resolve(currentDir, '../../..');
+
+/**
+ * Resolve STORAGE_LOCAL_DIR relative to the server package root instead of
+ * process.cwd(), so on-prem services started from another working directory
+ * still find the same storage folder.
+ */
+export function resolveLocalStorageDir(configuredDir: string): string {
+  return path.isAbsolute(configuredDir)
+    ? configuredDir
+    : path.resolve(serverPackageRoot, configuredDir);
+}
 
 export class LocalDiskStorageProvider implements IStorageProvider {
   public readonly providerName = 'LOCAL' as const;
@@ -24,12 +41,22 @@ export class LocalDiskStorageProvider implements IStorageProvider {
       // the only writable place is /tmp and it is ephemeral — uploads work
       // but may vanish on redeploy/cold start. Never crash for it.
       this.rootDir = '/tmp/qms-storage';
-      console.warn(
-        '[storage] Vercel without Cloudinary: using ephemeral /tmp storage; uploads may be lost on redeploy until CLOUDINARY_* env vars are set.',
+      logger.warn(
+        'Vercel without Cloudinary: using ephemeral /tmp storage; uploads may be lost on redeploy until CLOUDINARY_* env vars are set.',
+        { component: 'storage' },
       );
       return;
     }
-    this.rootDir = path.resolve(process.cwd(), configured);
+    if (
+      process.env.NODE_ENV === 'production' &&
+      !path.isAbsolute(configured)
+    ) {
+      logger.warn(
+        'STORAGE_LOCAL_DIR is relative in production; resolving against the server package root.',
+        { configuredDir: configured },
+      );
+    }
+    this.rootDir = resolveLocalStorageDir(configured);
   }
 
   private resolveSafePath(storageKey: string): string {

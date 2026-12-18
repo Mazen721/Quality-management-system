@@ -1,6 +1,6 @@
 import type http from 'node:http';
 import jwt from 'jsonwebtoken';
-import { Server, type Socket } from 'socket.io';
+import type { Server, Socket } from 'socket.io';
 import {
   USER_ROLES,
   type DashboardInvalidatePayload,
@@ -92,11 +92,12 @@ function joinAuthorizedRooms(socket: QmsSocket): void {
   }
 }
 
-export function initSocketServer(
+export async function initSocketServer(
   httpServer: http.Server,
   env: ServerEnv = loadEnv(),
-): QmsSocketServer {
-  const io: QmsSocketServer = new Server(httpServer, {
+): Promise<QmsSocketServer> {
+  const { Server: SocketIOServer } = await import('socket.io');
+  const io: QmsSocketServer = new SocketIOServer(httpServer, {
     cors: {
       origin: env.CLIENT_URL,
       credentials: true,
@@ -141,6 +142,10 @@ export async function closeSocketServer(): Promise<void> {
 }
 
 export const SocketProvider = {
+  isSocketServerActive(): boolean {
+    return activeSocketServer !== null;
+  },
+
   emitNotificationNew(
     recipientUserId: string,
     payload: NotificationNewPayload,

@@ -2,8 +2,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import chromium from '@sparticuz/chromium';
-import puppeteer, { type Browser } from 'puppeteer-core';
+import type { Browser } from 'puppeteer-core';
 import {
   API_ERROR_CODES,
   EVENT_PRIORITY_LABELS_AR,
@@ -14,6 +13,7 @@ import {
   type UserRole,
 } from '@qms/shared';
 import { AppError } from '../../utils/app-error.js';
+import { logger } from '../../utils/logger.js';
 import {
   escapeHtml,
   formatReportDate,
@@ -66,17 +66,47 @@ function resolveLogoDataUrl(): string | null {
     return cachedLogoDataUrl;
   }
 
+  // Server-owned assets only: never reach into client/ at runtime.
   const candidatePaths = [
-    path.resolve(__dirname, '../../../../client/src/assets/mnu-logo.png'),
-    path.resolve(process.cwd(), 'client/src/assets/mnu-logo.png'),
-    path.resolve(process.cwd(), '../client/src/assets/mnu-logo.png'),
+    {
+      path: path.resolve(__dirname, '../../../assets/mnu-logo.png'),
+      mime: 'image/png',
+    },
+    {
+      path: path.resolve(__dirname, '../../../assets/mnu-logo.webp'),
+      mime: 'image/webp',
+    },
+    {
+      path: path.resolve(__dirname, '../../assets/mnu-logo.png'),
+      mime: 'image/png',
+    },
+    {
+      path: path.resolve(__dirname, '../../assets/mnu-logo.webp'),
+      mime: 'image/webp',
+    },
+    {
+      path: path.resolve(process.cwd(), 'assets/mnu-logo.png'),
+      mime: 'image/png',
+    },
+    {
+      path: path.resolve(process.cwd(), 'assets/mnu-logo.webp'),
+      mime: 'image/webp',
+    },
+    {
+      path: path.resolve(process.cwd(), 'server/assets/mnu-logo.png'),
+      mime: 'image/png',
+    },
+    {
+      path: path.resolve(process.cwd(), 'server/assets/mnu-logo.webp'),
+      mime: 'image/webp',
+    },
   ];
 
   for (const candidate of candidatePaths) {
     try {
-      if (fs.existsSync(candidate)) {
-        const bytes = fs.readFileSync(candidate);
-        cachedLogoDataUrl = `data:image/png;base64,${bytes.toString('base64')}`;
+      if (fs.existsSync(candidate.path)) {
+        const bytes = fs.readFileSync(candidate.path);
+        cachedLogoDataUrl = `data:${candidate.mime};base64,${bytes.toString('base64')}`;
         return cachedLogoDataUrl;
       }
     } catch {
@@ -89,8 +119,11 @@ function resolveLogoDataUrl(): string | null {
 }
 
 function findLocalDesktopBrowserExecutable(): string | undefined {
-  if (process.env.PUPPETEER_EXECUTABLE_PATH) {
-    return process.env.PUPPETEER_EXECUTABLE_PATH;
+  const configuredExecutable =
+    process.env.PUPPETEER_EXECUTABLE_PATH?.trim() ||
+    process.env.CHROMIUM_EXECUTABLE_PATH?.trim();
+  if (configuredExecutable) {
+    return configuredExecutable;
   }
 
   const candidates =
@@ -117,12 +150,19 @@ async function getBrowserInstance(): Promise<Browser> {
   }
 
   browserPromise = (async () => {
+    const [{ default: chromium }, { default: puppeteer }] = await Promise.all([
+      import('@sparticuz/chromium'),
+      import('puppeteer-core'),
+    ]);
     let executablePath: string;
     let args: string[];
 
     if (process.platform === 'linux') {
+      const configuredExecutable =
+        process.env.PUPPETEER_EXECUTABLE_PATH?.trim() ||
+        process.env.CHROMIUM_EXECUTABLE_PATH?.trim();
       const localLinux = findLocalDesktopBrowserExecutable();
-      if (localLinux && process.env.NODE_ENV !== 'production') {
+      if (localLinux && (process.env.NODE_ENV !== 'production' || configuredExecutable)) {
         executablePath = localLinux;
         args = ['--no-sandbox', '--disable-setuid-sandbox'];
       } else {
@@ -398,12 +438,18 @@ async function htmlToPdfBuffer(html: string): Promise<Buffer> {
     // A cold-start launch failure or a crashed shared browser is usually
     // transient: drop the singleton and retry once with a fresh browser
     // before surfacing an error to the user.
-    console.error('[pdf-report] first render attempt failed, retrying once', firstError);
+    logger.warn('PDF report first render attempt failed, retrying once', {
+      component: 'pdf-report',
+      error: firstError,
+    });
     await resetBrowserInstance();
     try {
       return await renderPdfOnce(html);
     } catch (secondError) {
-      console.error('[pdf-report] render retry failed', secondError);
+      logger.error('PDF report render retry failed', {
+        component: 'pdf-report',
+        error: secondError,
+      });
       throw new AppError({
         statusCode: 503,
         code: API_ERROR_CODES.INTERNAL_ERROR,

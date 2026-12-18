@@ -88,6 +88,7 @@ const notificationSchema = new Schema(
   },
 );
 
+notificationSchema.index({ recipientUserId: 1, createdAt: -1 });
 notificationSchema.index({ recipientUserId: 1, isRead: 1, createdAt: -1 });
 notificationSchema.index({ eventId: 1 });
 

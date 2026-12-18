@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import type { Request } from 'express';
 import jwt, { type SignOptions } from 'jsonwebtoken';
+import { Types } from 'mongoose';
 import {
   API_ERROR_CODES,
   POLYMORPHIC_ENTITY_TYPES,
@@ -14,14 +15,25 @@ import {
   type UserRole,
 } from '@qms/shared';
 import { loadEnv } from '../../config/env.js';
-import type { AuthenticatedActor } from '../../middlewares/auth.middleware.js';
+import {
+  invalidateActorCache,
+  type AuthenticatedActor,
+} from '../../middlewares/auth.middleware.js';
+import { SocketProvider } from '../../providers/socket/socket.provider.js';
 import { AppError } from '../../utils/app-error.js';
 import { AuditService, type AuditActorContext } from '../audit/audit.service.js';
 import { mapUserToDto, type UserMapperInput } from '../users/user.mapper.js';
 import { UserModel, type UserDocument } from '../users/user.model.js';
 
 export const REFRESH_COOKIE_NAME = 'qms_refresh_token';
-const BCRYPT_ROUNDS = 12;
+const BCRYPT_ROUNDS = 10;
+
+// Valid cost-10 bcrypt hash of a random non-credential string. Used to equalize
+// login response timing for unknown or disabled accounts.
+const DUMMY_PASSWORD_HASH =
+  '$2b$10$DzLAqmQlW1lo.9QMw435e.QlpTQ4.5.sL8cC947mN6yhhQ.7ev84S';
+
+const GENERIC_INVALID_CREDENTIALS_AR = 'بيانات الدخول غير صحيحة.';
 
 interface RefreshTokenPayload {
   sub: string;
@@ -52,6 +64,16 @@ export function parseDurationToMs(duration: string): number {
     d: 24 * 60 * 60 * 1000,
   };
   return amount * (multipliers[unit] ?? 24 * 60 * 60 * 1000);
+}
+
+function extractFacultyObjectId(rawFacultyId: unknown): Types.ObjectId | null {
+  if (!rawFacultyId) return null;
+  if (rawFacultyId instanceof Types.ObjectId) return rawFacultyId;
+  if (typeof rawFacultyId === 'object') {
+    const maybeId = (rawFacultyId as { _id?: unknown })._id;
+    if (maybeId instanceof Types.ObjectId) return maybeId;
+  }
+  return null;
 }
 
 function buildAuditActorFromUser(user: {
@@ -94,6 +116,7 @@ function signTokens(user: {
       sub,
       tokenVersion: user.tokenVersion,
       type: 'refresh',
+      jti: crypto.randomUUID(),
     },
     env.JWT_REFRESH_SECRET,
     { expiresIn: env.JWT_REFRESH_EXPIRES_IN as SignOptions['expiresIn'] },
@@ -102,33 +125,55 @@ function signTokens(user: {
   return { accessToken, refreshToken };
 }
 
+interface IssueSessionOptions {
+  updateLastLogin?: boolean;
+  extraSet?: Record<string, unknown>;
+}
+
 async function issueSessionForUser(
   user: UserDocument,
+  options: IssueSessionOptions = {},
 ): Promise<AuthSessionResult> {
   const { accessToken, refreshToken } = signTokens(user);
-  user.refreshTokenHash = hashToken(refreshToken);
-  user.lastLoginAt = new Date();
-  await user.save();
+  const refreshTokenHash = hashToken(refreshToken);
+  const updateFields: Record<string, unknown> = {
+    refreshTokenHash,
+    ...(options.extraSet ?? {}),
+  };
 
-  const populatedUser = await UserModel.findById(user._id)
-    .populate('facultyId', 'nameAr code')
-    .lean<UserMapperInput | null>();
-
-  if (!populatedUser) {
-    throw new AppError({
-      statusCode: 404,
-      code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
-      messageAr: 'تعذر العثور على بيانات المستخدم.',
-    });
+  if (options.updateLastLogin) {
+    const now = new Date();
+    updateFields.lastLoginAt = now;
+    user.lastLoginAt = now;
   }
+
+  await UserModel.updateOne({ _id: user._id }, { $set: updateFields });
 
   return {
     response: {
       accessToken,
-      user: mapUserToDto(populatedUser),
+      user: mapUserToDto(user as unknown as UserMapperInput),
     },
     refreshToken,
   };
+}
+
+async function revokeSessionAfterRefreshReuse(
+  userId: Types.ObjectId,
+  userIdString: string,
+): Promise<void> {
+  await UserModel.updateOne(
+    { _id: userId },
+    {
+      $inc: { tokenVersion: 1 },
+      $set: { refreshTokenHash: null },
+    },
+  );
+  invalidateActorCache(userIdString);
+  SocketProvider.emitAuthSessionRevoked(
+    userIdString,
+    'تم إنهاء الجلسة لاكتشاف إعادة استخدام رمز تجديد قديم.',
+  );
 }
 
 export class AuthService {
@@ -137,62 +182,51 @@ export class AuthService {
     req: Request,
   ): Promise<AuthSessionResult> {
     const normalizedEmail = input.email.trim().toLowerCase();
-    const user = await UserModel.findOne({ email: normalizedEmail }).select(
-      '+passwordHash +refreshTokenHash',
-    );
+    const user = await UserModel.findOne({ email: normalizedEmail })
+      .select('+passwordHash +refreshTokenHash')
+      .populate('facultyId', 'nameAr code');
 
-    if (!user || !user.isActive) {
+    const accountUsable = Boolean(user && user.isActive && user.passwordHash);
+    const hashToCompare =
+      accountUsable && user ? user.passwordHash : DUMMY_PASSWORD_HASH;
+    const passwordMatches = await bcrypt.compare(input.password, hashToCompare);
+
+    if (!accountUsable || !user || !passwordMatches) {
+      let failureSummary =
+        'فشل تسجيل الدخول بسبب كلمة مرور غير صحيحة.';
+      if (!user) {
+        failureSummary =
+          'فشل تسجيل الدخول لعدم وجود حساب مطابق للبريد الإلكتروني.';
+      } else if (!user.isActive) {
+        failureSummary = 'فشل محاولة تسجيل دخول لحساب معطل.';
+      }
+
       await AuditService.record({
-        actor: {
-          id: user?._id ?? null,
-          email: normalizedEmail,
-          fullNameAr: user?.fullNameAr ?? 'محاولة دخول غير موثقة',
-          role: (user?.role as UserRole) ?? 'ANONYMOUS',
-          jobTitleAr: user?.jobTitleAr ?? 'مستخدم غير مصرح',
-        },
+        actor: user
+          ? buildAuditActorFromUser(user)
+          : {
+              id: null,
+              email: normalizedEmail,
+              fullNameAr: 'محاولة دخول غير موثقة',
+              role: 'ANONYMOUS',
+              jobTitleAr: 'مستخدم غير مصرح',
+            },
         action: 'AUTH_LOGIN_FAILED',
-        summaryAr: !user
-          ? 'فشل تسجيل الدخول لعدم وجود حساب مطابق للبريد الإلكتروني.'
-          : 'فشل محاولة تسجيل دخول لحساب معطل.',
+        summaryAr: failureSummary,
         entityType: POLYMORPHIC_ENTITY_TYPES.AUTH,
         entityId: user ? user._id.toHexString() : normalizedEmail,
-        facultyId: user?.facultyId ?? null,
+        facultyId: user ? extractFacultyObjectId(user.facultyId) : null,
         req,
       });
 
       throw new AppError({
         statusCode: 401,
         code: API_ERROR_CODES.UNAUTHENTICATED,
-        messageAr:
-          user && !user.isActive
-            ? 'هذا الحساب معطل حالياً؛ يرجى التواصل مع مسؤول النظام.'
-            : 'بيانات الدخول غير صحيحة.',
+        messageAr: GENERIC_INVALID_CREDENTIALS_AR,
       });
     }
 
-    const passwordMatches = await bcrypt.compare(
-      input.password,
-      user.passwordHash,
-    );
-    if (!passwordMatches) {
-      await AuditService.record({
-        actor: buildAuditActorFromUser(user),
-        action: 'AUTH_LOGIN_FAILED',
-        summaryAr: 'فشل تسجيل الدخول بسبب كلمة مرور غير صحيحة.',
-        entityType: POLYMORPHIC_ENTITY_TYPES.AUTH,
-        entityId: user._id.toHexString(),
-        facultyId: user.facultyId ?? null,
-        req,
-      });
-
-      throw new AppError({
-        statusCode: 401,
-        code: API_ERROR_CODES.UNAUTHENTICATED,
-        messageAr: 'بيانات الدخول غير صحيحة.',
-      });
-    }
-
-    const session = await issueSessionForUser(user);
+    const session = await issueSessionForUser(user, { updateLastLogin: true });
 
     await AuditService.record({
       actor: buildAuditActorFromUser(user),
@@ -200,7 +234,7 @@ export class AuthService {
       summaryAr: `تم تسجيل دخول ${user.fullNameAr} بنجاح.`,
       entityType: POLYMORPHIC_ENTITY_TYPES.AUTH,
       entityId: user._id.toHexString(),
-      facultyId: user.facultyId ?? null,
+      facultyId: extractFacultyObjectId(user.facultyId),
       req,
     });
 
@@ -241,18 +275,11 @@ export class AuthService {
       });
     }
 
-    const user = await UserModel.findById(payload.sub).select(
-      '+refreshTokenHash',
-    );
-    const incomingHash = hashToken(rawRefreshToken);
+    const user = await UserModel.findById(payload.sub)
+      .select('+refreshTokenHash')
+      .populate('facultyId', 'nameAr code');
 
-    if (
-      !user ||
-      !user.isActive ||
-      user.tokenVersion !== payload.tokenVersion ||
-      !user.refreshTokenHash ||
-      user.refreshTokenHash !== incomingHash
-    ) {
+    if (!user || !user.isActive || user.tokenVersion !== payload.tokenVersion) {
       throw new AppError({
         statusCode: 401,
         code: API_ERROR_CODES.SESSION_REVOKED,
@@ -261,7 +288,42 @@ export class AuthService {
       });
     }
 
-    return issueSessionForUser(user);
+    const incomingHash = hashToken(rawRefreshToken);
+    const { accessToken, refreshToken } = signTokens(user);
+    const newHash = hashToken(refreshToken);
+
+    // Atomic compare-and-rotate: only a request presenting the exact currently
+    // stored hash and tokenVersion may replace it.
+    const rotated = await UserModel.findOneAndUpdate(
+      {
+        _id: user._id,
+        refreshTokenHash: incomingHash,
+        tokenVersion: payload.tokenVersion,
+        isActive: true,
+      },
+      { $set: { refreshTokenHash: newHash } },
+    );
+
+    if (!rotated) {
+      // The token is validly signed and belongs to an active user whose
+      // tokenVersion matches, yet its hash is not the stored one. This is a
+      // replay/reuse of an already-rotated token: revoke the whole session.
+      await revokeSessionAfterRefreshReuse(user._id, user._id.toHexString());
+      throw new AppError({
+        statusCode: 401,
+        code: API_ERROR_CODES.SESSION_REVOKED,
+        messageAr:
+          'تم إنهاء الجلسة أو تعطيل الحساب؛ يرجى تسجيل الدخول مجدداً.',
+      });
+    }
+
+    return {
+      response: {
+        accessToken,
+        user: mapUserToDto(user as unknown as UserMapperInput),
+      },
+      refreshToken,
+    };
   }
 
   static async logout(
@@ -272,6 +334,7 @@ export class AuthService {
       { _id: actor.objectId },
       { $set: { refreshTokenHash: null } },
     );
+    invalidateActorCache(actor.objectId.toHexString());
 
     await AuditService.record({
       actor: {
@@ -311,9 +374,9 @@ export class AuthService {
     input: ChangePasswordInput,
     req: Request,
   ): Promise<AuthSessionResult> {
-    const user = await UserModel.findById(actor.objectId).select(
-      '+passwordHash +refreshTokenHash',
-    );
+    const user = await UserModel.findById(actor.objectId)
+      .select('+passwordHash +refreshTokenHash')
+      .populate('facultyId', 'nameAr code');
 
     if (!user || !user.isActive) {
       throw new AppError({
@@ -338,9 +401,15 @@ export class AuthService {
       });
     }
 
-    user.passwordHash = await bcrypt.hash(input.newPassword, BCRYPT_ROUNDS);
+    const passwordHash = await bcrypt.hash(input.newPassword, BCRYPT_ROUNDS);
+    user.passwordHash = passwordHash;
     user.tokenVersion += 1;
-    const session = await issueSessionForUser(user);
+
+    const session = await issueSessionForUser(user, {
+      updateLastLogin: true,
+      extraSet: { passwordHash, tokenVersion: user.tokenVersion },
+    });
+    invalidateActorCache(user._id.toHexString());
 
     await AuditService.record({
       actor: buildAuditActorFromUser(user),
@@ -348,7 +417,7 @@ export class AuthService {
       summaryAr: `قام ${user.fullNameAr} بتغيير كلمة المرور وتحديث الجلسة.`,
       entityType: POLYMORPHIC_ENTITY_TYPES.AUTH,
       entityId: user._id.toHexString(),
-      facultyId: user.facultyId ?? null,
+      facultyId: extractFacultyObjectId(user.facultyId),
       req,
     });
 
@@ -386,7 +455,9 @@ export class AuthService {
     const user = await UserModel.findOne({
       email: normalizedEmail,
       isActive: true,
-    }).select('+refreshTokenHash');
+    })
+      .select('+refreshTokenHash')
+      .populate('facultyId', 'nameAr code');
 
     if (!user) {
       throw new AppError({
@@ -396,7 +467,7 @@ export class AuthService {
       });
     }
 
-    const session = await issueSessionForUser(user);
+    const session = await issueSessionForUser(user, { updateLastLogin: true });
 
     await AuditService.record({
       actor: buildAuditActorFromUser(user),
@@ -404,7 +475,7 @@ export class AuthService {
       summaryAr: `تم تسجيل الدخول التجريبي لحساب ${user.fullNameAr} (${user.jobTitleAr}).`,
       entityType: POLYMORPHIC_ENTITY_TYPES.AUTH,
       entityId: user._id.toHexString(),
-      facultyId: user.facultyId ?? null,
+      facultyId: extractFacultyObjectId(user.facultyId),
       req,
     });
 

@@ -12,7 +12,7 @@
  *
  *   npm run seed:production --workspace=server
  *
- * All seeded accounts share the base seed password (see seed.ts): QmsPass123!
+ * All seeded accounts share the password from SEED_DEFAULT_PASSWORD.
  * Must be run through tsx from source (font assets are resolved relative to
  * this file). Refuses to run when NODE_ENV=production unless
  * ALLOW_PRODUCTION_SEED=true is set explicitly.
@@ -23,7 +23,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import bcrypt from 'bcryptjs';
-import ExcelJS from 'exceljs';
 import mongoose, { Types } from 'mongoose';
 import {
   ALLOWED_FILE_FORMATS,
@@ -54,8 +53,11 @@ import { NotificationModel } from '../modules/notifications/notification.model.j
 import { DocumentVersionModel } from '../modules/submissions/document-version.model.js';
 import { SubmissionModel } from '../modules/submissions/submission.model.js';
 import { UserModel } from '../modules/users/user.model.js';
-import { LocalDiskStorageProvider } from '../providers/storage/local-disk.provider.js';
-import { seedInstitutionalData } from './seed.js';
+import {
+  LocalDiskStorageProvider,
+  resolveLocalStorageDir,
+} from '../providers/storage/local-disk.provider.js';
+import { resolveSeedPassword, seedInstitutionalData } from './seed.js';
 
 /* ------------------------------------------------------------------ */
 /* Deterministic RNG + date helpers                                    */
@@ -707,6 +709,7 @@ interface SheetData {
 }
 
 async function buildXlsxDocument(doc: DocumentContent, sheet: SheetData): Promise<Buffer> {
+  const { default: ExcelJS } = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'وحدة ضمان الجودة';
   const ws = workbook.addWorksheet(sheet.title.slice(0, 31), {
@@ -1808,6 +1811,8 @@ async function runJourney(
 const WIPE_COLLECTIONS = [
   'users', 'faculties', 'programs', 'events', 'submissions',
   'document_versions', 'submission_notes', 'notifications', 'audit_logs',
+  'checklist_file_versions', 'checklist_slots', 'checklist_sync_state',
+  'training_attachments', 'training_courses', 'training_evaluations',
 ];
 
 async function wipeDatabase(): Promise<void> {
@@ -1819,10 +1824,15 @@ async function wipeDatabase(): Promise<void> {
 }
 
 async function wipeSeededStorage(env: ReturnType<typeof loadEnv>): Promise<void> {
-  const root = path.resolve(process.cwd(), env.STORAGE_LOCAL_DIR);
+  const root = resolveLocalStorageDir(env.STORAGE_LOCAL_DIR);
   const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
-    if (entry.isDirectory() && /^\d{4}$/.test(entry.name)) {
+    if (!entry.isDirectory()) continue;
+    if (
+      /^\d{4}$/.test(entry.name) ||
+      entry.name === 'checklist' ||
+      entry.name === 'training'
+    ) {
       await fs.rm(path.join(root, entry.name), { recursive: true, force: true });
     }
   }
@@ -1845,13 +1855,24 @@ function toRefUser(doc: {
 }
 
 export async function seedProductionData(): Promise<void> {
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.ALLOW_PRODUCTION_SEED !== 'true'
+  ) {
+    throw new Error(
+      'Refusing to run the destructive production-demo seed with NODE_ENV=production. ' +
+        'Set ALLOW_PRODUCTION_SEED=true explicitly if this is really a demo database.',
+    );
+  }
   const env = loadEnv();
+  const seedPassword = resolveSeedPassword();
+  const seedPasswordHash = await bcrypt.hash(seedPassword, 10);
   const storage = new LocalDiskStorageProvider();
   await wipeDatabase();
   await wipeSeededStorage(env);
 
   // Base institutional data (same accounts as the standard seed).
-  await seedInstitutionalData();
+  await seedInstitutionalData(seedPassword);
   const setupDate = daysAgo(95, 9);
   const db = mongoose.connection.db as NonNullable<typeof mongoose.connection.db>;
   for (const coll of ['faculties', 'programs', 'users']) {
@@ -1910,7 +1931,7 @@ export async function seedProductionData(): Promise<void> {
   // Users (base + extra).
   const baseUsers = await UserModel.find().lean();
   const userByEmail = new Map(baseUsers.map((u) => [u.email, toRefUser(u)]));
-  const passwordHash = await bcrypt.hash('QmsPass123!', 12);
+  const passwordHash = seedPasswordHash;
   for (const def of EXTRA_USERS) {
     const doc = await new UserModel({
       fullNameAr: def.fullNameAr,
@@ -2143,17 +2164,10 @@ export async function seedProductionData(): Promise<void> {
   for (const row of byStatus) {
     console.info(`    ${SUBMISSION_STATUS_LABELS_AR[row._id as SubmissionStatus]} (${row._id}): ${row.count}`);
   }
-  console.info('  All accounts use password: QmsPass123!');
   console.info('──────────────────────────────────────────────');
 }
 
 async function runCli(): Promise<void> {
-  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_PRODUCTION_SEED !== 'true') {
-    throw new Error(
-      'Refusing to run the destructive production-demo seed with NODE_ENV=production. ' +
-        'Set ALLOW_PRODUCTION_SEED=true explicitly if this is really a demo database.',
-    );
-  }
   const env = loadEnv();
   await connectDatabase(env.MONGODB_URI);
   try {

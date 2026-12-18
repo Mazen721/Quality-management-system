@@ -60,6 +60,29 @@ export async function connectDatabase(mongoUri: string): Promise<void> {
   await cache.promise;
 }
 
+export async function pingDatabase(timeoutMs = 2000): Promise<boolean> {
+  if (mongoose.connection.readyState !== 1 || !mongoose.connection.db) {
+    return false;
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      mongoose.connection.db.admin().ping(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('Database ping timed out'));
+        }, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function disconnectDatabase(): Promise<void> {
   cache.promise = null;
   cache.uri = null;

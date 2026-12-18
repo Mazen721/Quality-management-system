@@ -20,6 +20,11 @@ import { formatReportDate, normalizeEndOfDay } from '../reports/report-types.js'
 import { AuditLogModel, type AuditLogRaw } from './audit-log.model.js';
 
 const REDACTED_VALUE = '[REDACTED]';
+const MAX_SNAPSHOT_STRING_LENGTH = 300;
+const MAX_SNAPSHOT_ARRAY_ITEMS = 50;
+const MAX_SNAPSHOT_KEYS = 100;
+const MAX_SNAPSHOT_BYTES = 4000;
+const AUDIT_LIST_PROJECTION = { beforeState: 0, afterState: 0 } as const;
 
 function isSensitiveAuditKey(key: string): boolean {
   const normalized = key.toLowerCase().replace(/[-_]/g, '');
@@ -53,6 +58,11 @@ function sanitizeAuditValue(
   if (value instanceof Date) {
     return value.toISOString();
   }
+  if (typeof value === 'string') {
+    return value.length > MAX_SNAPSHOT_STRING_LENGTH
+      ? `${value.slice(0, MAX_SNAPSHOT_STRING_LENGTH)}…[TRUNCATED]`
+      : value;
+  }
   if (typeof value !== 'object') {
     return value;
   }
@@ -62,7 +72,14 @@ function sanitizeAuditValue(
   seen.add(value);
 
   if (Array.isArray(value)) {
-    return value.map((entry) => sanitizeAuditValue(entry, depth + 1, seen));
+    const limited = value.slice(0, MAX_SNAPSHOT_ARRAY_ITEMS);
+    const sanitizedArray = limited.map((entry) =>
+      sanitizeAuditValue(entry, depth + 1, seen),
+    );
+    if (value.length > MAX_SNAPSHOT_ARRAY_ITEMS) {
+      sanitizedArray.push(`[+${value.length - MAX_SNAPSHOT_ARRAY_ITEMS} MORE]`);
+    }
+    return sanitizedArray;
   }
 
   const obj = value as Record<string, unknown>;
@@ -75,19 +92,62 @@ function sanitizeAuditValue(
       : obj;
 
   const sanitized: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(plainObj)) {
+  const entries = Object.entries(plainObj);
+  for (const [key, entry] of entries.slice(0, MAX_SNAPSHOT_KEYS)) {
     sanitized[key] = isSensitiveAuditKey(key)
       ? REDACTED_VALUE
       : sanitizeAuditValue(entry, depth + 1, seen);
   }
+  if (entries.length > MAX_SNAPSHOT_KEYS) {
+    sanitized._truncatedKeys = entries.length - MAX_SNAPSHOT_KEYS;
+  }
   return sanitized;
+}
+
+function compactStateSnapshot(
+  sanitized: Record<string, unknown>,
+): Record<string, unknown> {
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(sanitized);
+  } catch {
+    return { _truncated: true, summary: '[UNSERIALIZABLE]' };
+  }
+  if (serialized.length <= MAX_SNAPSHOT_BYTES) {
+    return sanitized;
+  }
+
+  const compact: Record<string, unknown> = {
+    _truncated: true,
+    _originalBytes: serialized.length,
+  };
+  let used = JSON.stringify(compact).length;
+  const entries = Object.entries(sanitized);
+  for (const [key, entry] of entries) {
+    let value: unknown = entry;
+    let valueJson: string;
+    try {
+      valueJson = JSON.stringify(entry);
+    } catch {
+      valueJson = '"[[UNSERIALIZABLE]]"';
+    }
+    if (valueJson.length > 240) {
+      value = `${valueJson.slice(0, 240)}…[TRUNCATED]`;
+      valueJson = JSON.stringify(value);
+    }
+    if (used + key.length + valueJson.length + 4 > MAX_SNAPSHOT_BYTES) break;
+    compact[key] = value;
+    used += key.length + valueJson.length + 4;
+  }
+  return compact;
 }
 
 export function sanitizeStateSnapshot(
   state: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> | null {
   if (!state) return null;
-  return sanitizeAuditValue(state) as Record<string, unknown>;
+  const sanitized = sanitizeAuditValue(state) as Record<string, unknown>;
+  return compactStateSnapshot(sanitized);
 }
 
 export interface AuditActorContext {
@@ -177,6 +237,7 @@ export class AuditService {
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
+        .select(AUDIT_LIST_PROJECTION)
         .lean<AuditLogRaw[]>(),
       AuditLogModel.countDocuments(filter),
     ]);
@@ -196,6 +257,7 @@ export class AuditService {
     const docs = await AuditLogModel.find(filter)
       .sort({ createdAt: -1 })
       .limit(500)
+      .select(AUDIT_LIST_PROJECTION)
       .lean<AuditLogRaw[]>();
 
     const payload = {

@@ -1,6 +1,7 @@
 import { API_ERROR_CODES } from '@qms/shared';
 import { loadEnv } from '../../config/env.js';
 import { AppError } from '../../utils/app-error.js';
+import { logger } from '../../utils/logger.js';
 import { CloudinaryStorageProvider } from './cloudinary.provider.js';
 import { LocalDiskStorageProvider } from './local-disk.provider.js';
 import type { IStorageProvider } from './storage.interface.js';
@@ -35,8 +36,9 @@ export function getStorageProvider(): IStorageProvider {
     cachedStorageProvider = new CloudinaryStorageProvider();
   } else if (env.STORAGE_DRIVER === 'cloudinary') {
     // Keys not added yet: boot anyway on ephemeral local storage.
-    console.warn(
-      '[storage] STORAGE_DRIVER=cloudinary but CLOUDINARY_* keys are missing; falling back to ephemeral local storage.',
+    logger.warn(
+      'STORAGE_DRIVER=cloudinary but CLOUDINARY_* keys are missing; falling back to ephemeral local storage.',
+      { component: 'storage' },
     );
     cachedStorageProvider = new LocalDiskStorageProvider();
   } else if (env.STORAGE_DRIVER === 'local') {

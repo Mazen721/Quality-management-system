@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { PassThrough, Readable, type Writable } from 'node:stream';
+import { PassThrough, Readable, Transform, type Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { API_ERROR_CODES } from '@qms/shared';
 import { v2 as cloudinarySdk } from 'cloudinary';
 import { loadEnv } from '../../config/env.js';
@@ -210,17 +211,15 @@ export class CloudinaryStorageProvider implements IStorageProvider {
     return { resourceType, pathWithExtension, publicId, format };
   }
 
-  async putBuffer(
-    storageKey: string,
-    data: Buffer,
-  ): Promise<StoragePutResult> {
-    const canonical = this.canonicalKey(storageKey);
-    const parsed = this.parseKey(canonical);
+  private startUpload(parsed: ParsedStorageKey): {
+    uploadStream: Writable;
+    resultPromise: Promise<CloudinaryUploadResult>;
+  } {
     this.configureClient();
-
-    const result = await new Promise<CloudinaryUploadResult>(
+    let uploadStream!: Writable;
+    const resultPromise = new Promise<CloudinaryUploadResult>(
       (resolve, reject) => {
-        const uploadStream = this.client.uploader.upload_stream(
+        uploadStream = this.client.uploader.upload_stream(
           {
             public_id: parsed.publicId,
             resource_type: parsed.resourceType,
@@ -249,15 +248,54 @@ export class CloudinaryStorageProvider implements IStorageProvider {
             ),
           ),
         );
-        uploadStream.end(data);
       },
     );
+    return { uploadStream, resultPromise };
+  }
 
+  async putBuffer(
+    storageKey: string,
+    data: Buffer,
+  ): Promise<StoragePutResult> {
+    return this.putStream(storageKey, Readable.from([data]));
+  }
+
+  async putStream(
+    storageKey: string,
+    stream: Readable,
+  ): Promise<StoragePutResult> {
+    const canonical = this.canonicalKey(storageKey);
+    const parsed = this.parseKey(canonical);
+    const { uploadStream, resultPromise } = this.startUpload(parsed);
+    const hash = createHash('sha256');
+    let byteSize = 0;
+
+    const meter = new Transform({
+      transform(chunk, _encoding, callback) {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        byteSize += buffer.byteLength;
+        hash.update(buffer);
+        callback(null, buffer);
+      },
+    });
+
+    try {
+      await pipeline(stream, meter, uploadStream);
+    } catch (err) {
+      await resultPromise.catch(() => undefined);
+      throw err instanceof AppError
+        ? err
+        : storageError(
+            'تعذر رفع الملف إلى Cloudinary؛ تأكد من إعدادات الحساب وحاول مرة أخرى.',
+          );
+    }
+
+    const result = await resultPromise;
     if (
       result.public_id !== parsed.publicId ||
       result.resource_type !== parsed.resourceType ||
       result.type !== 'authenticated' ||
-      result.bytes !== data.byteLength
+      result.bytes !== byteSize
     ) {
       throw storageError(
         'Cloudinary رجّع بيانات ملف مختلفة عن المتوقع، فلم يتم تسجيل الرفع.',
@@ -265,21 +303,10 @@ export class CloudinaryStorageProvider implements IStorageProvider {
     }
 
     return {
-      byteSize: data.byteLength,
-      sha256Checksum: createHash('sha256').update(data).digest('hex'),
+      byteSize,
+      sha256Checksum: hash.digest('hex'),
       storageKey: canonical,
     };
-  }
-
-  async putStream(
-    storageKey: string,
-    stream: Readable,
-  ): Promise<StoragePutResult> {
-    const chunks: Buffer[] = [];
-    for await (const chunk of stream) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    }
-    return this.putBuffer(storageKey, Buffer.concat(chunks));
   }
 
   async createSignedDirectUpload(
@@ -393,17 +420,20 @@ export class CloudinaryStorageProvider implements IStorageProvider {
             'تعذر قراءة الملف من Cloudinary؛ لو الملف PDF تأكد من تفعيل Allow delivery of PDF and ZIP في إعدادات Cloudinary.',
           );
         }
-        const webStream = response.body as AsyncIterable<Uint8Array>;
-        for await (const chunk of webStream) {
-          output.write(Buffer.from(chunk));
-        }
-        output.end();
-      } catch (err) {
-        output.destroy(
-          err instanceof Error
-            ? err
-            : storageError('تعذر قراءة الملف من Cloudinary.'),
+        const source = Readable.from(
+          response.body as AsyncIterable<Uint8Array>,
         );
+        // pipeline honors destination backpressure instead of buffering the
+        // entire remote file in memory with a fire-and-forget write loop.
+        await pipeline(source, output);
+      } catch (err) {
+        if (!output.destroyed) {
+          output.destroy(
+            err instanceof Error
+              ? err
+              : storageError('تعذر قراءة الملف من Cloudinary.'),
+          );
+        }
       }
     })();
     return output;

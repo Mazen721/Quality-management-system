@@ -97,6 +97,78 @@ describe('Phase 2 integration: auth, demo-login, RBAC, soft-deactivation, and au
     expect(auditActions).toContain('AUTH_LOGOUT');
   });
 
+  it('detects refresh token reuse, revokes the session, and rejects both old and rotated tokens', async () => {
+    function refreshCookiePair(
+      setCookie: string | string[] | undefined,
+    ): string {
+      const list = Array.isArray(setCookie)
+        ? setCookie
+        : setCookie
+          ? [setCookie]
+          : [];
+      const cookie = list.find((entry) =>
+        entry.startsWith('qms_refresh_token='),
+      );
+      if (!cookie) throw new Error('Refresh cookie was not issued');
+      return cookie.split(';')[0]!;
+    }
+
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'admin@mnu.edu.eg', password: 'QmsPass123!' });
+    expect(loginRes.status).toBe(200);
+    const firstCookie = refreshCookiePair(loginRes.headers['set-cookie']);
+
+    const refreshRes = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', firstCookie);
+    expect(refreshRes.status).toBe(200);
+    const secondCookie = refreshCookiePair(refreshRes.headers['set-cookie']);
+    expect(secondCookie).not.toBe(firstCookie);
+
+    // Replaying the already-rotated token is detected as reuse and revokes
+    // the active session (bumps tokenVersion + clears stored hash).
+    const reuseRes = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', firstCookie);
+    expect(reuseRes.status).toBe(401);
+    expect(reuseRes.body.error.code).toBe(API_ERROR_CODES.SESSION_REVOKED);
+
+    const afterRevokeRes = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', secondCookie);
+    expect(afterRevokeRes.status).toBe(401);
+    expect(afterRevokeRes.body.error.code).toBe(API_ERROR_CODES.SESSION_REVOKED);
+
+    const admin = await UserModel.findOne({ email: 'admin@mnu.edu.eg' })
+      .select('+refreshTokenHash')
+      .orFail();
+    expect(admin.refreshTokenHash).toBeNull();
+    expect(admin.tokenVersion).toBeGreaterThan(0);
+  });
+
+  it('returns one generic invalid-credentials message for unknown and disabled accounts', async () => {
+    const unknownRes = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'nobody@mnu.edu.eg', password: 'QmsPass123!' });
+    expect(unknownRes.status).toBe(401);
+
+    const reviewer = await UserModel.findOne({
+      email: 'reviewer1@mnu.edu.eg',
+    }).orFail();
+    reviewer.isActive = false;
+    await reviewer.save();
+
+    const disabledRes = await request(app)
+      .post('/api/auth/login')
+      .send({ email: 'reviewer1@mnu.edu.eg', password: 'QmsPass123!' });
+    expect(disabledRes.status).toBe(401);
+    expect(disabledRes.body.error.messageAr).toBe(
+      unknownRes.body.error.messageAr,
+    );
+    expect(disabledRes.body.error.code).toBe(unknownRes.body.error.code);
+  });
+
   it('serves showcase demo-login across all 4 roles when ENABLE_DEMO_LOGIN=true and returns 404 when disabled', async () => {
     const accountsRes = await request(app).get('/api/auth/demo-accounts');
     expect(accountsRes.status).toBe(200);

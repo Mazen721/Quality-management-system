@@ -11,11 +11,10 @@ import {
 
 export function buildRefreshCookieOptions(): CookieOptions {
   const env = loadEnv();
-  const isProd = env.NODE_ENV === 'production';
   return {
     httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? 'none' : 'lax',
+    secure: env.COOKIE_SECURE,
+    sameSite: env.COOKIE_SAME_SITE,
     path: '/api/auth',
     maxAge: parseDurationToMs(env.JWT_REFRESH_EXPIRES_IN),
   };

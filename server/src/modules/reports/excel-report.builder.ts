@@ -1,4 +1,4 @@
-import ExcelJS from 'exceljs';
+import type { Cell, Worksheet } from 'exceljs';
 import {
   EVENT_PRIORITY_LABELS_AR,
   POLYMORPHIC_ENTITY_LABELS_AR,
@@ -26,7 +26,7 @@ function toArgb(hexColor: string): string {
   return `FF${hexColor.replace('#', '').toUpperCase()}`;
 }
 
-function styleHeaderCell(cell: ExcelJS.Cell): void {
+function styleHeaderCell(cell: Cell): void {
   cell.fill = {
     type: 'pattern',
     pattern: 'solid',
@@ -59,7 +59,7 @@ interface BannerOptions {
 }
 
 function styleBannerWorksheet(
-  worksheet: ExcelJS.Worksheet,
+  worksheet: Worksheet,
   options: BannerOptions,
 ): number {
   const { columnCount, titleAr, metaLineAr, kpiItems } = options;
@@ -130,7 +130,7 @@ function styleBannerWorksheet(
   return 5;
 }
 
-function applyDataCellBorder(cell: ExcelJS.Cell, isZebra: boolean): void {
+function applyDataCellBorder(cell: Cell, isZebra: boolean): void {
   cell.font = {
     name: 'Cairo',
     size: 10,
@@ -160,6 +160,7 @@ export class ExcelReportBuilder {
   static async buildSubmissionsWorkbook(
     payload: SubmissionReportPayload,
   ): Promise<Buffer> {
+    const { default: ExcelJS } = await import('exceljs');
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'منصة إدارة التواصل والجودة والاعتماد الأكاديمي';
     workbook.created = payload.generatedAt;
@@ -279,6 +280,7 @@ export class ExcelReportBuilder {
   static async buildAuditLogsWorkbook(
     payload: AuditReportPayload,
   ): Promise<Buffer> {
+    const { default: ExcelJS } = await import('exceljs');
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'منصة إدارة التواصل والجودة والاعتماد الأكاديمي';
     workbook.created = payload.generatedAt;

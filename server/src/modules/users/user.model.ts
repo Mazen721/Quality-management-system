@@ -77,6 +77,7 @@ const userSchema = new Schema(
 );
 
 userSchema.index({ email: 1 }, { unique: true });
+userSchema.index({ isActive: -1, createdAt: -1 });
 userSchema.index({ role: 1, isActive: 1 });
 userSchema.index({ facultyId: 1, role: 1, isActive: 1 });
 

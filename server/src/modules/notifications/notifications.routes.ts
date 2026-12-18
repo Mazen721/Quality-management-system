@@ -14,6 +14,11 @@ notificationsRouter.get(
   NotificationsController.list,
 );
 
+notificationsRouter.get(
+  '/unread-count',
+  NotificationsController.unreadCount,
+);
+
 notificationsRouter.patch(
   '/read-all',
   NotificationsController.markAllRead,

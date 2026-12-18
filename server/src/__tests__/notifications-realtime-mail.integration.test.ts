@@ -142,7 +142,7 @@ describe('Phase 5 integration: Socket.io real-time notifications, 8 FR-035 trigg
 
     app = createApp();
     httpServer = http.createServer(app);
-    initSocketServer(httpServer);
+    await initSocketServer(httpServer);
 
     await new Promise<void>((resolve) => {
       httpServer.listen(0, '127.0.0.1', () => resolve());
