@@ -237,6 +237,25 @@ const checklistItemScopeSchema = z.enum(
   { required_error: 'اختار تطبيق التعديل على الكلية دي بس ولا كل الكليات.' },
 );
 
+/**
+ * Optional per-item deadline (extras round). The centre chooses whether a
+ * deadline exists at all — it is never forced. Sent as a calendar date
+ * `YYYY-MM-DD` (Africa/Cairo day semantics) or null to clear it.
+ */
+export const checklistDeadlineDateSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'الموعد النهائي لازم يكون تاريخ صحيح.')
+  .refine((value) => {
+    const [y, m, d] = value.split('-').map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d));
+    return (
+      date.getUTCFullYear() === y &&
+      date.getUTCMonth() === m - 1 &&
+      date.getUTCDate() === d
+    );
+  }, 'الموعد النهائي لازم يكون تاريخ صحيح.');
+
 export const addChecklistItemSchema = z.object({
   titleAr: checklistItemTitleSchema,
   itemType: z.enum(CHECKLIST_ITEM_TYPE_VALUES, {
@@ -254,10 +273,22 @@ export const addChecklistItemSchema = z.object({
     .min(1, 'لازم سنة واحدة على الأقل للبند السنوي.')
     .max(10, 'عدد السنوات كبير جداً (الحد الأقصى 10).')
     .optional(),
+  /** Optional deadline date; omit or null = no deadline at all. */
+  deadlineAt: checklistDeadlineDateSchema.nullable().optional(),
   scope: checklistItemScopeSchema,
 });
 
 export type AddChecklistItemInput = z.infer<typeof addChecklistItemSchema>;
+
+/** Set or clear (null) an item's optional deadline. */
+export const setChecklistItemDeadlineSchema = z.object({
+  deadlineAt: checklistDeadlineDateSchema.nullable(),
+  scope: checklistItemScopeSchema,
+});
+
+export type SetChecklistItemDeadlineInput = z.infer<
+  typeof setChecklistItemDeadlineSchema
+>;
 
 export const renameChecklistItemSchema = z.object({
   titleAr: checklistItemTitleSchema,
@@ -408,6 +439,8 @@ export interface ChecklistSlotDto {
   } | null;
   reviewNoteAr: string | null;
   reviewNoteAt: string | null;
+  /** Optional centre deadline for this item (ISO), null = no deadline. */
+  deadlineAt: string | null;
   /** How many uploaded versions this slot has (0 = never uploaded). */
   versionCount: number;
   updatedAt: string;
@@ -422,6 +455,8 @@ export interface ChecklistItemDto {
   years: string[];
   fileKind: 'document' | 'video';
   groupNumber: number;
+  /** Optional centre deadline (ISO), null = no deadline at all. */
+  deadlineAt: string | null;
   /** False = removed by the centre (files preserved, restorable). */
   isActive: boolean;
   isTemplate: boolean;
@@ -450,7 +485,7 @@ export interface ChecklistFacultyPageDto {
 }
 
 export interface ChecklistItemEditResultDto {
-  action: 'added' | 'renamed' | 'removed' | 'restored';
+  action: 'added' | 'renamed' | 'removed' | 'restored' | 'deadline';
   scope: ChecklistItemScope;
   titleAr: string;
   results: Array<{
@@ -505,4 +540,77 @@ export interface ChecklistVersionDto {
   reviewNoteAr: string | null;
   reviewedAt: string | null;
   reviewedByNameAr: string | null;
+}
+
+/**
+ * Deadline day arithmetic in Africa/Cairo calendar days, shared by the
+ * client badge, the server reminder sweep, and the report so all three
+ * agree on "overdue". A deadline stored at noon UTC keeps the same
+ * calendar date in Cairo and in UTC (Vercel) alike.
+ */
+export function checklistDeadlineToDate(dateOnly: string): Date {
+  return new Date(`${dateOnly}T12:00:00.000Z`);
+}
+
+function cairoDayNumber(date: Date): number {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const get = (type: string) =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return Math.floor(
+    Date.UTC(get('year'), get('month') - 1, get('day')) / 86_400_000,
+  );
+}
+
+/** Whole Cairo calendar days from today until the deadline (negative = past). */
+export function checklistDeadlineDaysRemaining(
+  deadlineAt: string | Date,
+  now: Date = new Date(),
+): number {
+  const deadline =
+    deadlineAt instanceof Date ? deadlineAt : new Date(deadlineAt);
+  return cairoDayNumber(deadline) - cairoDayNumber(now);
+}
+
+export type ChecklistDeadlineState =
+  | 'none'
+  | 'upcoming'
+  | 'due-soon'
+  | 'due-today'
+  | 'overdue'
+  | 'waiting-review'
+  | 'approved';
+
+/**
+ * How a deadline should read for one slot. Only MISSING /
+ * NEEDS_MODIFICATION can be "overdue" (red); a file already waiting for
+ * the centre past its deadline is neutral, and approved never alarms.
+ */
+export function checklistDeadlineState(params: {
+  deadlineAt: string | Date | null | undefined;
+  status: ChecklistStatus;
+  now?: Date;
+}): { state: ChecklistDeadlineState; daysRemaining: number | null } {
+  if (!params.deadlineAt) return { state: 'none', daysRemaining: null };
+  const daysRemaining = checklistDeadlineDaysRemaining(
+    params.deadlineAt,
+    params.now,
+  );
+  if (params.status === CHECKLIST_STATUSES.APPROVED) {
+    return { state: 'approved', daysRemaining };
+  }
+  if (params.status === CHECKLIST_STATUSES.WAITING_REVIEW) {
+    return {
+      state: daysRemaining < 0 ? 'waiting-review' : 'upcoming',
+      daysRemaining,
+    };
+  }
+  if (daysRemaining < 0) return { state: 'overdue', daysRemaining };
+  if (daysRemaining === 0) return { state: 'due-today', daysRemaining };
+  if (daysRemaining <= 7) return { state: 'due-soon', daysRemaining };
+  return { state: 'upcoming', daysRemaining };
 }

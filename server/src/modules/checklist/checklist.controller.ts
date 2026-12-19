@@ -7,12 +7,14 @@ import {
   type ChecklistDirectUploadIntentInput,
   type ChecklistItemScopeInput,
   type RenameChecklistItemInput,
+  type SetChecklistItemDeadlineInput,
   type RequestModificationInput,
 } from '@qms/shared';
 import { getAuthenticatedActor } from '../../middlewares/rbac.middleware.js';
 import { sendSuccess } from '../../utils/api-response.js';
 import { AppError, formatZodIssues } from '../../utils/app-error.js';
 import { API_ERROR_CODES } from '@qms/shared';
+import { ChecklistExtrasService } from './checklist-extras.service.js';
 import { ChecklistService } from './checklist.service.js';
 
 export class ChecklistController {
@@ -349,6 +351,83 @@ export class ChecklistController {
           req,
         }),
       );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async setItemDeadline(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      const body = req.body as SetChecklistItemDeadlineInput;
+      sendSuccess(
+        res,
+        await ChecklistService.setItemDeadline({
+          actor,
+          itemId: String(req.params.itemId),
+          deadlineAt: body.deadlineAt,
+          scope: body.scope,
+          req,
+        }),
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async reportPdf(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      await ChecklistExtrasService.downloadReportPdf({
+        actor,
+        facultyId: String(req.params.facultyId),
+        req,
+        res,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async reportExcel(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      await ChecklistExtrasService.downloadReportExcel({
+        actor,
+        facultyId: String(req.params.facultyId),
+        req,
+        res,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async filesZip(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      await ChecklistExtrasService.downloadFacultyFilesZip({
+        actor,
+        facultyId: String(req.params.facultyId),
+        req,
+        res,
+      });
     } catch (err) {
       next(err);
     }

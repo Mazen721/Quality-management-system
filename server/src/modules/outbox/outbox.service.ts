@@ -42,6 +42,15 @@ export type OutboxJobInput =
       };
     }
   | {
+      kind: 'notify-checklist-deadline-changed';
+      payload: {
+        itemId: string;
+        facultyId: string;
+        itemTitleAr: string;
+        changeAr: string;
+      };
+    }
+  | {
       kind: 'notify-training-published';
       payload: {
         courseId: string;
@@ -130,6 +139,14 @@ async function executeJob(job: {
       return;
     case 'notify-checklist-items-changed':
       await NotificationsService.notifyChecklistItemsChanged({
+        itemId: new Types.ObjectId(p.itemId as string),
+        facultyId: new Types.ObjectId(p.facultyId as string),
+        itemTitleAr: p.itemTitleAr as string,
+        changeAr: p.changeAr as string,
+      });
+      return;
+    case 'notify-checklist-deadline-changed':
+      await NotificationsService.notifyChecklistDeadlineChanged({
         itemId: new Types.ObjectId(p.itemId as string),
         facultyId: new Types.ObjectId(p.facultyId as string),
         itemTitleAr: p.itemTitleAr as string,

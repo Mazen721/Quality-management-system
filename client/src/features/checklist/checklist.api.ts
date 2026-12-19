@@ -17,6 +17,7 @@ import {
   getAccessToken,
   getApiBaseUrl,
 } from '@/lib/api-client';
+import { triggerBlobDownload } from '@/lib/download';
 
 export interface UploadProgressOptions {
   onProgress?: (percent: number) => void;
@@ -340,4 +341,38 @@ export async function restoreChecklistItem(
     { method: 'POST', body: { scope } },
   );
   return res.data;
+}
+
+export async function setChecklistItemDeadline(
+  itemId: string,
+  deadlineAt: string | null,
+  scope: ChecklistItemScope,
+): Promise<ChecklistItemEditResultDto> {
+  const res = await apiRequest<ChecklistItemEditResultDto>(
+    `/checklist/items/${itemId}/deadline`,
+    { method: 'PATCH', body: { deadlineAt, scope } },
+  );
+  return res.data;
+}
+
+/** Report / ZIP downloads go through the authenticated blob path. */
+export async function downloadChecklistReport(
+  facultyId: string,
+  facultyNameAr: string,
+  format: 'pdf' | 'xlsx',
+): Promise<void> {
+  const blob = await apiFetchBlob(
+    `/checklist/faculties/${facultyId}/report.${format}`,
+  );
+  triggerBlobDownload(blob, `تقرير ملف ${facultyNameAr}.${format}`);
+}
+
+export async function downloadChecklistFilesZip(
+  facultyId: string,
+  facultyNameAr: string,
+): Promise<void> {
+  const blob = await apiFetchBlob(
+    `/checklist/faculties/${facultyId}/files.zip`,
+  );
+  triggerBlobDownload(blob, `ملفات ${facultyNameAr}.zip`);
 }

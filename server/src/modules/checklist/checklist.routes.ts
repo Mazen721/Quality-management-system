@@ -11,6 +11,7 @@ import {
   checklistItemScopeInputSchema,
   checklistSlotIdParamSchema,
   renameChecklistItemSchema,
+  setChecklistItemDeadlineSchema,
   objectIdSchema,
   requestModificationSchema,
 } from '@qms/shared';
@@ -177,6 +178,15 @@ checklistRouter.post(
   ChecklistController.removeItem,
 );
 
+checklistRouter.patch(
+  '/items/:itemId/deadline',
+  validateRequest({
+    params: checklistItemIdParamSchema,
+    body: setChecklistItemDeadlineSchema,
+  }),
+  ChecklistController.setItemDeadline,
+);
+
 checklistRouter.post(
   '/items/:itemId/restore',
   validateRequest({
@@ -184,4 +194,23 @@ checklistRouter.post(
     body: checklistItemScopeInputSchema,
   }),
   ChecklistController.restoreItem,
+);
+
+// Extras downloads: professional report (PDF/Excel) + all-files ZIP.
+checklistRouter.get(
+  '/faculties/:facultyId/report.pdf',
+  validateRequest({ params: checklistFacultyIdParamSchema }),
+  ChecklistController.reportPdf,
+);
+
+checklistRouter.get(
+  '/faculties/:facultyId/report.xlsx',
+  validateRequest({ params: checklistFacultyIdParamSchema }),
+  ChecklistController.reportExcel,
+);
+
+checklistRouter.get(
+  '/faculties/:facultyId/files.zip',
+  validateRequest({ params: checklistFacultyIdParamSchema }),
+  ChecklistController.filesZip,
 );

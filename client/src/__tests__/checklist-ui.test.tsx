@@ -98,6 +98,7 @@ function slot(partial: Partial<ChecklistSlotDto>): ChecklistSlotDto {
     },
     reviewNoteAr: null,
     reviewNoteAt: null,
+    deadlineAt: null,
     versionCount: 1,
     updatedAt: '2026-11-18T09:00:00.000Z',
     ...partial,
@@ -446,6 +447,7 @@ describe('002 checklist client UI', () => {
         years: [],
         fileKind: 'document',
         groupNumber: 2,
+        deadlineAt: null,
         isActive: true,
         isTemplate: true,
         slotCount: 1,
@@ -461,6 +463,7 @@ describe('002 checklist client UI', () => {
         years: [],
         fileKind: 'document',
         groupNumber: 12,
+        deadlineAt: null,
         isActive: false,
         isTemplate: true,
         slotCount: 1,
@@ -577,6 +580,74 @@ describe('002 checklist client UI', () => {
     fireEvent.click(historyButtons[historyButtons.length - 1]);
     expect(
       await screen.findByText(/لسه ما اترفعش أي ملف للبند ده/),
+    ).toBeTruthy();
+  });
+
+  it('extras: status filter chips with counts, deadline badges, download buttons', async () => {
+    const isoPlusDays = (days: number) => {
+      const date = new Date();
+      date.setUTCDate(date.getUTCDate() + days);
+      date.setUTCHours(12, 0, 0, 0);
+      return date.toISOString();
+    };
+    const page: ChecklistFacultyPageDto = {
+      ...FACULTY_PAGE,
+      slots: FACULTY_PAGE.slots.map((entry) => {
+        if (entry.itemKey === 'unit-manager-selection') {
+          // Missing + past deadline -> red overdue badge.
+          return { ...entry, deadlineAt: isoPlusDays(-2) };
+        }
+        if (entry.itemKey === 'postgrad-bylaw') {
+          // Waiting review + past deadline -> neutral badge.
+          return { ...entry, deadlineAt: isoPlusDays(-2) };
+        }
+        if (entry.itemKey === 'self-study') {
+          return { ...entry, deadlineAt: isoPlusDays(5) };
+        }
+        return entry;
+      }),
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/checklist/faculties/')) {
+        return jsonResponse({ success: true, data: page });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    renderPage(
+      <FacultyChecklistPage facultyId="65f0000000000000000000a2" />,
+    );
+    expect(await screen.findByText('كلية الآداب والعلوم الإنسانية')).toBeTruthy();
+
+    // Download buttons (centre view: report + zip).
+    expect(screen.getByRole('button', { name: 'تقرير PDF' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'تقرير Excel' })).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'تنزيل كل الملفات (ZIP)' }),
+    ).toBeTruthy();
+
+    // Deadline badges: overdue only for missing, neutral for waiting.
+    expect(screen.getByText(/متأخر 2 يوم/)).toBeTruthy();
+    expect(screen.getByText(/مستني مراجعة المركز/)).toBeTruthy();
+    expect(screen.getByText(/باقي 5 يوم/)).toBeTruthy();
+
+    // Filter chips carry counted-slot counts (university plan excluded).
+    const missingChip = screen.getByRole('button', { name: /ناقص\s*1/ });
+    fireEvent.click(missingChip);
+    expect(
+      screen.getByText('إجراءات اختيار مديري الوحدات'),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText('الدراسة الذاتية للكلية (اللغة العربية)'),
+    ).toBeNull();
+    // University plan only shows under «الكل».
+    expect(screen.queryByText('الخطة الاستراتيجية للجامعة')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /الكل\s*4/ }));
+    expect(screen.getByText('الخطة الاستراتيجية للجامعة')).toBeTruthy();
+    expect(
+      screen.getByText('الدراسة الذاتية للكلية (اللغة العربية)'),
     ).toBeTruthy();
   });
 });

@@ -17,7 +17,9 @@ import {
   removeChecklistItem,
   renameChecklistItem,
   restoreChecklistItem,
+  setChecklistItemDeadline,
 } from './checklist.api';
+import { formatChecklistDate } from './checklist-format';
 
 const BTN =
   'inline-flex min-h-[40px] items-center justify-center rounded-[11px] px-4 py-2 text-sm font-extrabold transition-colors disabled:cursor-not-allowed disabled:opacity-60';
@@ -31,7 +33,13 @@ type PendingAction =
   | { kind: 'add' }
   | { kind: 'rename'; item: ChecklistItemDto; titleAr: string }
   | { kind: 'remove'; item: ChecklistItemDto }
-  | { kind: 'restore'; item: ChecklistItemDto };
+  | { kind: 'restore'; item: ChecklistItemDto }
+  | {
+      kind: 'deadline';
+      item: ChecklistItemDto;
+      /** YYYY-MM-DD, or null to clear — deadlines are always optional. */
+      deadlineAt: string | null;
+    };
 
 function errorMessageAr(err: unknown, fallback: string): string {
   return err instanceof ApiClientError ? err.messageAr : fallback;
@@ -75,6 +83,10 @@ export function ChecklistItemsEditor({
   const [renameDrafts, setRenameDrafts] = useState<Record<string, string>>(
     {},
   );
+  const [newDeadline, setNewDeadline] = useState('');
+  const [deadlineDrafts, setDeadlineDrafts] = useState<
+    Record<string, string>
+  >({});
 
   const programSlotEstimate = new Set(
     page.slots
@@ -120,9 +132,11 @@ export function ChecklistItemsEditor({
           itemType: newType,
           years:
             newType === CHECKLIST_ITEM_TYPES.YEARLY ? parsedYears : undefined,
+          deadlineAt: newDeadline || null,
           scope,
         });
         setNewTitle('');
+        setNewDeadline('');
       } else if (action.kind === 'rename') {
         result = await renameChecklistItem(
           action.item.id,
@@ -136,6 +150,17 @@ export function ChecklistItemsEditor({
         });
       } else if (action.kind === 'remove') {
         result = await removeChecklistItem(action.item.id, scope);
+      } else if (action.kind === 'deadline') {
+        result = await setChecklistItemDeadline(
+          action.item.id,
+          action.deadlineAt,
+          scope,
+        );
+        setDeadlineDrafts((drafts) => {
+          const next = { ...drafts };
+          delete next[action.item.id];
+          return next;
+        });
       } else {
         result = await restoreChecklistItem(action.item.id, scope);
       }
@@ -197,6 +222,11 @@ export function ChecklistItemsEditor({
         action.item.approvedSlotCount,
       );
       return `هتسترجع بند «${action.item.titleAr}» بملفاته وحالاته زي ما كانت. نسبة الكلية دي هتبقى ${after}% بدل ${page.counts.percentage}%. ${scopeText}`;
+    }
+    if (action.kind === 'deadline') {
+      return action.deadlineAt
+        ? `هتحدد موعد نهائي لبند «${action.item.titleAr}»: ${formatChecklistDate(action.deadlineAt)}. الكلية هيوصلها تذكير قبل الموعد، والنسبة مش هتتأثر. ${scopeText}`
+        : `هتشيل الموعد النهائي من بند «${action.item.titleAr}»، وهيبقى من غير موعد. النسبة مش هتتأثر. ${scopeText}`;
     }
     return `هتغير اسم البند لـ«${action.titleAr}». النسبة مش هتتأثر. ${scopeText}`;
   };
@@ -323,6 +353,24 @@ export function ChecklistItemsEditor({
                 </button>
               </div>
             </div>
+            <div className="mt-3 max-w-[280px]">
+              <label
+                htmlFor="new-item-deadline"
+                className="text-sm font-extrabold text-navy"
+              >
+                موعد نهائي (اختياري)
+              </label>
+              <input
+                id="new-item-deadline"
+                type="date"
+                className={cn(INPUT, 'mt-1')}
+                value={newDeadline}
+                onChange={(event) => setNewDeadline(event.target.value)}
+              />
+              <p className="mt-1 text-xs font-semibold text-[#64748b]">
+                سيبه فاضي لو البند من غير موعد؛ الموعد مش إجباري أبداً.
+              </p>
+            </div>
             {newType === CHECKLIST_ITEM_TYPES.YEARLY ? (
               <div className="mt-3">
                 <label
@@ -404,6 +452,77 @@ export function ChecklistItemsEditor({
                     >
                       تغيير الاسم
                     </button>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-end gap-2">
+                    <div>
+                      <label
+                        htmlFor={`deadline-${item.id}`}
+                        className="text-sm font-extrabold text-navy"
+                      >
+                        موعد نهائي (اختياري)
+                      </label>
+                      <input
+                        id={`deadline-${item.id}`}
+                        type="date"
+                        className={cn(INPUT, 'mt-1 w-[200px]')}
+                        value={
+                          deadlineDrafts[item.id] ??
+                          (item.deadlineAt
+                            ? item.deadlineAt.slice(0, 10)
+                            : '')
+                        }
+                        onChange={(event) =>
+                          setDeadlineDrafts((drafts) => ({
+                            ...drafts,
+                            [item.id]: event.target.value,
+                          }))
+                        }
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={
+                        busy ||
+                        !(deadlineDrafts[item.id] ?? '') ||
+                        deadlineDrafts[item.id] ===
+                          (item.deadlineAt?.slice(0, 10) ?? '')
+                      }
+                      className={BTN_GHOST}
+                      onClick={() =>
+                        requestAction({
+                          kind: 'deadline',
+                          item,
+                          deadlineAt: deadlineDrafts[item.id] || null,
+                        })
+                      }
+                    >
+                      حفظ الموعد
+                    </button>
+                    {item.deadlineAt ? (
+                      <>
+                        <span className="pb-2 text-[13px] font-bold text-[#64748b]">
+                          الموعد الحالي: {formatChecklistDate(item.deadlineAt)}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className={BTN_GHOST}
+                          onClick={() =>
+                            requestAction({
+                              kind: 'deadline',
+                              item,
+                              deadlineAt: null,
+                            })
+                          }
+                        >
+                          شيل الموعد
+                        </button>
+                      </>
+                    ) : (
+                      <span className="pb-2 text-[13px] font-bold text-[#64748b]">
+                        من غير موعد نهائي
+                      </span>
+                    )}
                   </div>
                 </li>
               ))}

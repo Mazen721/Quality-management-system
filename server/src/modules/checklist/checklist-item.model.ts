@@ -45,6 +45,12 @@ const checklistItemSchema = new Schema(
     /** False = removed by the centre; slots/files preserved for restore. */
     isActive: { type: Boolean, required: true, default: true },
     isTemplate: { type: Boolean, required: true, default: false },
+    /**
+     * Optional centre deadline (extras round). Null = no deadline at
+     * all; never forced. Stored at noon UTC so the calendar date is
+     * the same in Africa/Cairo and on UTC servers.
+     */
+    deadlineAt: { type: Date, default: null },
     removedAt: { type: Date, default: null },
     removedById: {
       type: Schema.Types.ObjectId,
@@ -61,6 +67,11 @@ const checklistItemSchema = new Schema(
 checklistItemSchema.index({ facultyId: 1, itemKey: 1 }, { unique: true });
 checklistItemSchema.index({ facultyId: 1, isActive: 1, sortOrder: 1 });
 checklistItemSchema.index({ itemKey: 1, isActive: 1 });
+// Reminder sweep: only items that actually carry a deadline.
+checklistItemSchema.index(
+  { deadlineAt: 1 },
+  { partialFilterExpression: { deadlineAt: { $type: 'date' } } },
+);
 
 export type ChecklistItemRaw = InferSchemaType<typeof checklistItemSchema> & {
   _id: Types.ObjectId;

@@ -852,6 +852,51 @@ export class NotificationsService {
     });
   }
 
+  static async notifyChecklistDeadlineChanged(params: {
+    itemId: Types.ObjectId;
+    facultyId: Types.ObjectId;
+    itemTitleAr: string;
+    /** Arabic change sentence, e.g. set/changed/cleared with the date. */
+    changeAr: string;
+  }): Promise<void> {
+    const directors = deduplicateRecipients(
+      await findActiveFacultyDirectors([params.facultyId]),
+    );
+    await dispatchNotifications({
+      recipients: directors,
+      type: NOTIFICATION_TYPES.CHECKLIST_DEADLINE_CHANGED,
+      titleAr: 'المركز عدّل الموعد النهائي لبند',
+      bodyAr: `${params.changeAr}: «${params.itemTitleAr}». افتح ملف الكلية عشان تشوف البند وحالته.`,
+      entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_ITEM,
+      entityId: params.itemId,
+      eventId: null,
+      submissionId: null,
+      actionPath: `/faculties/${params.facultyId.toHexString()}`,
+    });
+  }
+
+  static async notifyChecklistDeadlineReminder(params: {
+    itemId: Types.ObjectId;
+    facultyId: Types.ObjectId;
+    itemTitleAr: string;
+    bodyAr: string;
+  }): Promise<void> {
+    const directors = deduplicateRecipients(
+      await findActiveFacultyDirectors([params.facultyId]),
+    );
+    await dispatchNotifications({
+      recipients: directors,
+      type: NOTIFICATION_TYPES.CHECKLIST_DEADLINE_REMINDER,
+      titleAr: 'تذكير بموعد نهائي لبند في ملف الكلية',
+      bodyAr: params.bodyAr,
+      entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_ITEM,
+      entityId: params.itemId,
+      eventId: null,
+      submissionId: null,
+      actionPath: `/faculties/${params.facultyId.toHexString()}`,
+    });
+  }
+
   // ---- 003-training notifications ----
 
   static async notifyTrainingCoursePublished(params: {

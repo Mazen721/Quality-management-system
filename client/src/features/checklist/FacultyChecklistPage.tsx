@@ -15,6 +15,8 @@ import { ApiClientError } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import {
   approveChecklistSlot,
+  downloadChecklistFilesZip,
+  downloadChecklistReport,
   fetchChecklistFacultyPage,
   fetchChecklistVersions,
   openChecklistFile,
@@ -23,8 +25,13 @@ import {
   uploadChecklistFile,
 } from './checklist.api';
 import {
+  CHECKLIST_FILTER_OPTIONS,
+  checklistFilterCounts,
+  deadlineBadge,
+  filterChecklistSlots,
   formatChecklistDate,
   formatChecklistDateTime,
+  type ChecklistStatusFilter,
 } from './checklist-format';
 import { ChecklistItemsEditor } from './ChecklistItemsEditor';
 import {
@@ -164,6 +171,19 @@ function SlotRow({
               ? `رفعها المركز · ${formatChecklistDate(version.uploadedAt)} · تظهر لكل الكليات ولا تدخل في النسبة`
               : meta}
           </p>
+          {(() => {
+            const badge = deadlineBadge(slot);
+            return badge ? (
+              <p
+                className={cn(
+                  'mt-1.5 inline-block rounded-[8px] px-2.5 py-1 text-[13px] font-extrabold',
+                  badge.className,
+                )}
+              >
+                {badge.labelAr}
+              </p>
+            ) : null;
+          })()}
           {version?.uploadNoteAr ? (
             <p className="mt-1 text-[13.5px] font-semibold text-[#475569]">
               ملاحظة الرفع: {version.uploadNoteAr}
@@ -506,6 +526,9 @@ export function FacultyChecklistPage({
     kind: 'success' | 'error';
     textAr: string;
   } | null>(null);
+  const [statusFilter, setStatusFilter] =
+    useState<ChecklistStatusFilter>('ALL');
+  const [downloading, setDownloading] = useState<string | null>(null);
 
   const pageQuery = useQuery({
     queryKey: ['checklist-faculty', facultyId],
@@ -672,6 +695,38 @@ export function FacultyChecklistPage({
 
   const page = pageQuery.data;
   const { counts } = page;
+  const filterCounts = checklistFilterCounts(page.slots);
+  const visibleSlots = filterChecklistSlots(page.slots, statusFilter);
+
+  const runDownload = async (
+    kind: 'pdf' | 'xlsx' | 'zip',
+    action: () => Promise<void>,
+  ) => {
+    setDownloading(kind);
+    setBanner(null);
+    try {
+      await action();
+      setBanner({
+        kind: 'success',
+        textAr:
+          kind === 'zip'
+            ? 'تم تنزيل كل ملفات الكلية في ملف ZIP واحد.'
+            : 'تم تنزيل التقرير.',
+      });
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        textAr: errorMessageAr(
+          err,
+          kind === 'zip'
+            ? 'تعذر تنزيل ملفات الكلية، حاول مرة أخرى.'
+            : 'تعذر إنشاء التقرير، حاول مرة أخرى بعد قليل.',
+        ),
+      });
+    } finally {
+      setDownloading(null);
+    }
+  };
 
   return (
     <div className="mx-auto max-w-[1180px]">
@@ -741,6 +796,56 @@ export function FacultyChecklistPage({
         </div>
       </section>
 
+      <section
+        aria-label="تنزيلات ملف الكلية"
+        className="mb-5 flex flex-wrap items-center gap-2"
+      >
+        <button
+          type="button"
+          disabled={downloading !== null}
+          className={BTN_GHOST}
+          onClick={() =>
+            void runDownload('pdf', () =>
+              downloadChecklistReport(page.facultyId, page.facultyNameAr, 'pdf'),
+            )
+          }
+        >
+          {downloading === 'pdf' ? 'جاري تجهيز التقرير…' : 'تقرير PDF'}
+        </button>
+        <button
+          type="button"
+          disabled={downloading !== null}
+          className={BTN_GHOST}
+          onClick={() =>
+            void runDownload('xlsx', () =>
+              downloadChecklistReport(
+                page.facultyId,
+                page.facultyNameAr,
+                'xlsx',
+              ),
+            )
+          }
+        >
+          {downloading === 'xlsx' ? 'جاري تجهيز التقرير…' : 'تقرير Excel'}
+        </button>
+        {page.permissions.canReview || page.permissions.canUpload ? (
+          <button
+            type="button"
+            disabled={downloading !== null}
+            className={BTN_GHOST}
+            onClick={() =>
+              void runDownload('zip', () =>
+                downloadChecklistFilesZip(page.facultyId, page.facultyNameAr),
+              )
+            }
+          >
+            {downloading === 'zip'
+              ? 'جاري تجميع الملفات…'
+              : 'تنزيل كل الملفات (ZIP)'}
+          </button>
+        ) : null}
+      </section>
+
       <ChecklistItemsEditor
         page={page}
         onDone={(messageAr) => {
@@ -754,9 +859,38 @@ export function FacultyChecklistPage({
         }}
       />
 
+      <div
+        role="group"
+        aria-label="تصفية البنود حسب الحالة"
+        className="mb-3 flex flex-wrap gap-2"
+      >
+        {CHECKLIST_FILTER_OPTIONS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={statusFilter === option.value}
+            onClick={() => setStatusFilter(option.value)}
+            className={cn(
+              'inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-extrabold transition-colors',
+              statusFilter === option.value
+                ? 'bg-navy text-white'
+                : 'border-[1.5px] border-[#e2e8f0] bg-white text-navy hover:bg-navy-tint',
+            )}
+          >
+            {option.labelAr}
+            <span className="tabular-nums">{filterCounts[option.value]}</span>
+          </button>
+        ))}
+      </div>
+
       <section className="overflow-hidden rounded-[18px] border border-[#e2e8f0] bg-white shadow-card">
-        {page.slots.map((slot, index) => {
-          const previous = page.slots[index - 1];
+        {visibleSlots.length === 0 ? (
+          <p className="px-4 py-10 text-center font-bold text-[#64748b] lg:px-6">
+            مافيش بنود بالحالة دي دلوقتي.
+          </p>
+        ) : null}
+        {visibleSlots.map((slot, index) => {
+          const previous = visibleSlots[index - 1];
           const showGroupTitle =
             slot.isSubSlot &&
             (!previous || previous.itemKey !== slot.itemKey);

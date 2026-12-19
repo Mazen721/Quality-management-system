@@ -12,6 +12,7 @@ import {
   CHECKLIST_ITEM_TYPES,
   CHECKLIST_STATUSES,
   CHECKLIST_VERSION_OUTCOMES,
+  checklistDeadlineToDate,
   defaultChecklistYears,
   CHECKLIST_TEMPLATE,
   CHECKLIST_VIDEO_MAX_MB,
@@ -70,6 +71,7 @@ import {
   type ChecklistItemRaw,
 } from './checklist-item.model.js';
 import { ChecklistSyncStateModel } from './checklist-sync-state.model.js';
+import { sweepChecklistDeadlineReminders } from './checklist-reminders.service.js';
 import { ChecklistVersionReviewModel } from './checklist-version-review.model.js';
 import { logger } from '../../utils/logger.js';
 import { UserModel } from '../users/user.model.js';
@@ -431,7 +433,7 @@ function forbidden(messageAr: string): AppError {
   });
 }
 
-function assertCanViewFaculty(
+export function assertCanViewFaculty(
   actor: AuthenticatedActor,
   facultyId: Types.ObjectId,
 ): void {
@@ -453,7 +455,7 @@ function assertCanViewFaculty(
   throw forbidden('صفحة ملف الكلية متاحة للمركز ومدير وحدة الجودة بالكلية.');
 }
 
-async function loadFacultyOr404(
+export async function loadFacultyOr404(
   facultyId: string,
 ): Promise<FacultyRaw & { _id: Types.ObjectId }> {
   if (!mongoose.isValidObjectId(facultyId)) {
@@ -569,6 +571,28 @@ async function mapSlotsToDto(
   const versionCountBySlotId = new Map(
     versionCounts.map((row) => [row._id.toHexString(), row.count]),
   );
+  // Optional per-item deadlines, keyed by faculty + itemKey.
+  const facultyIds = [
+    ...new Map(
+      slots
+        .filter((slot) => slot.facultyId)
+        .map((slot) => [slot.facultyId!.toHexString(), slot.facultyId!]),
+    ).values(),
+  ];
+  const deadlineItems = facultyIds.length
+    ? await ChecklistItemModel.find({
+        facultyId: { $in: facultyIds },
+        deadlineAt: { $ne: null },
+      })
+        .select('facultyId itemKey deadlineAt')
+        .lean<ChecklistItemRaw[]>()
+    : [];
+  const deadlineByItem = new Map(
+    deadlineItems.map((item) => [
+      `${item.facultyId.toHexString()}|${item.itemKey}`,
+      item.deadlineAt ? new Date(item.deadlineAt).toISOString() : null,
+    ]),
+  );
 
   return slots.map((slot) => {
     const version = slot.currentVersionId
@@ -603,6 +627,11 @@ async function mapSlotsToDto(
         : null,
       reviewNoteAr: slot.reviewNoteAr ?? null,
       reviewNoteAt: slot.reviewNoteAt ? slot.reviewNoteAt.toISOString() : null,
+      deadlineAt: slot.facultyId
+        ? (deadlineByItem.get(
+            `${slot.facultyId.toHexString()}|${slot.itemKey}`,
+          ) ?? null)
+        : null,
       versionCount: versionCountBySlotId.get(slot._id.toHexString()) ?? 0,
       updatedAt: slot.updatedAt.toISOString(),
     };
@@ -1145,6 +1174,18 @@ async function recordVersionReview(params: {
   }
 }
 
+export function formatDeadlineDateAr(
+  deadlineAt: string | Date,
+): string {
+  const date = deadlineAt instanceof Date ? deadlineAt : new Date(deadlineAt);
+  return new Intl.DateTimeFormat('ar-EG', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }).format(date);
+}
+
 function canEditChecklistItems(actor: AuthenticatedActor): boolean {
   return (
     actor.role === USER_ROLES.CENTER_ADMIN ||
@@ -1171,6 +1212,8 @@ export class ChecklistService {
       );
     }
     await ensureChecklistBootstrap();
+    // No cron: the centre home read sweeps due deadline reminders.
+    await sweepChecklistDeadlineReminders({ facultyId: null });
 
     const faculties = await FacultyModel.find({ isActive: true })
       .sort({ nameAr: 1 })
@@ -1203,6 +1246,7 @@ export class ChecklistService {
     const faculty = await loadFacultyOr404(facultyId);
     assertCanViewFaculty(actor, faculty._id);
     await ensureChecklistBootstrap();
+    await sweepChecklistDeadlineReminders({ facultyId: faculty._id });
 
     const [planSlot, facultySlots] = await Promise.all([
       ChecklistSlotModel.findOne({
@@ -1852,6 +1896,9 @@ export class ChecklistService {
         years: [...item.years],
         fileKind: item.fileKind as 'document' | 'video',
         groupNumber: item.groupNumber,
+        deadlineAt: item.deadlineAt
+          ? new Date(item.deadlineAt).toISOString()
+          : null,
         isActive: item.isActive,
         isTemplate: item.isTemplate,
         slotCount: relevant.length,
@@ -1895,6 +1942,10 @@ export class ChecklistService {
     scope: ChecklistItemScope;
     beforeState: Record<string, unknown> | null;
     afterState: Record<string, unknown> | null;
+    /** Deadline edits notify with their own type/title. */
+    notifyKind?:
+      | 'notify-checklist-items-changed'
+      | 'notify-checklist-deadline-changed';
   }): OutboxJobInput[] {
     return [
       auditOutboxJob({
@@ -1909,7 +1960,7 @@ export class ChecklistService {
         req: params.req,
       }),
       {
-        kind: 'notify-checklist-items-changed',
+        kind: params.notifyKind ?? 'notify-checklist-items-changed',
         payload: {
           itemId: params.itemId.toHexString(),
           facultyId: params.facultyId.toHexString(),
@@ -1977,6 +2028,9 @@ export class ChecklistService {
         titleAr,
         itemType: input.itemType,
         years,
+        deadlineAt: input.deadlineAt
+          ? checklistDeadlineToDate(input.deadlineAt)
+          : null,
         fileKind: 'document',
         groupNumber,
         sortOrder: groupNumber * 100,
@@ -2008,10 +2062,18 @@ export class ChecklistService {
           itemId: created._id,
           facultyId: faculty._id,
           itemTitleAr: titleAr,
-          changeAr: 'اتضاف بند جديد لملف كليتكم',
+          changeAr: input.deadlineAt
+            ? `اتضاف بند جديد لملف كليتكم بموعد نهائي ${formatDeadlineDateAr(input.deadlineAt)}`
+            : 'اتضاف بند جديد لملف كليتكم',
           scope: input.scope,
           beforeState: null,
-          afterState: { titleAr, itemType: input.itemType, years, slotCount },
+          afterState: {
+            titleAr,
+            itemType: input.itemType,
+            years,
+            slotCount,
+            deadlineAt: input.deadlineAt ?? null,
+          },
         }),
       );
     }
@@ -2303,6 +2365,110 @@ export class ChecklistService {
     await enqueueOutboxJobs(jobs);
     return {
       action: 'restored',
+      scope: params.scope,
+      titleAr: source.titleAr,
+      results,
+    };
+  }
+
+  /**
+   * Set or clear (null) an item's OPTIONAL deadline, for this faculty
+   * or every faculty. Percentage is unaffected; the faculty manager is
+   * notified and the change is audited either way.
+   */
+  static async setItemDeadline(params: {
+    actor: AuthenticatedActor;
+    itemId: string;
+    deadlineAt: string | null;
+    scope: ChecklistItemScope;
+    req: Request;
+  }): Promise<ChecklistItemEditResultDto> {
+    assertCanEditChecklistItems(params.actor);
+    const source = await ChecklistService.loadItemOr404(params.itemId);
+    const nextDeadline = params.deadlineAt
+      ? checklistDeadlineToDate(params.deadlineAt)
+      : null;
+    const { items, facultyById } = await ChecklistService.matchingItems(
+      source,
+      params.scope,
+    );
+    const results: ChecklistItemEditResultDto['results'] = [];
+    const jobs: OutboxJobInput[] = [];
+
+    for (const item of items) {
+      const faculty = facultyById.get(item.facultyId.toHexString());
+      const facultyNameAr = faculty?.nameAr ?? 'الكلية';
+      const beforeDeadline = item.deadlineAt
+        ? new Date(item.deadlineAt)
+        : null;
+      const unchanged =
+        (beforeDeadline === null && nextDeadline === null) ||
+        (beforeDeadline !== null &&
+          nextDeadline !== null &&
+          beforeDeadline.getTime() === nextDeadline.getTime());
+      if (unchanged) {
+        results.push({
+          facultyId: item.facultyId.toHexString(),
+          facultyNameAr,
+          status: 'skipped',
+          messageAr: nextDeadline
+            ? 'الموعد النهائي هو نفسه الحالي، فما اتغيرش حاجة.'
+            : 'البند ده أصلاً من غير موعد نهائي، فما اتغيرش حاجة.',
+          slotCount: 0,
+        });
+        continue;
+      }
+      item.deadlineAt = nextDeadline;
+      await item.save();
+      const slotCount = await ChecklistSlotModel.countDocuments({
+        facultyId: item.facultyId,
+        itemKey: item.itemKey,
+        isActive: true,
+      });
+      const changeAr = nextDeadline
+        ? beforeDeadline
+          ? `اتغير الموعد النهائي للبند من ${formatDeadlineDateAr(beforeDeadline)} لـ${formatDeadlineDateAr(nextDeadline)}`
+          : `اتحدد موعد نهائي للبند: ${formatDeadlineDateAr(nextDeadline)}`
+        : 'اتشال الموعد النهائي من البند، وبقى من غير موعد';
+      results.push({
+        facultyId: item.facultyId.toHexString(),
+        facultyNameAr,
+        status: 'done',
+        messageAr: `${changeAr}. النسبة مش هتتأثر.`,
+        slotCount,
+      });
+      jobs.push(
+        ...ChecklistService.itemEditJobs({
+          actor: params.actor,
+          req: params.req,
+          action: nextDeadline
+            ? 'CHECKLIST_ITEM_DEADLINE_SET'
+            : 'CHECKLIST_ITEM_DEADLINE_CLEARED',
+          summaryAr: nextDeadline
+            ? `حدّد المركز موعداً نهائياً (${formatDeadlineDateAr(nextDeadline)}) لبند «${item.titleAr}» في ملف ${facultyNameAr}${params.scope === 'all' ? ' (ضمن تعديل لكل الكليات)' : ''}.`
+            : `شال المركز الموعد النهائي من بند «${item.titleAr}» في ملف ${facultyNameAr}${params.scope === 'all' ? ' (ضمن تعديل لكل الكليات)' : ''}.`,
+          itemId: item._id,
+          facultyId: item.facultyId,
+          itemTitleAr: item.titleAr,
+          changeAr,
+          scope: params.scope,
+          beforeState: {
+            titleAr: item.titleAr,
+            deadlineAt: beforeDeadline
+              ? beforeDeadline.toISOString()
+              : null,
+          },
+          afterState: {
+            titleAr: item.titleAr,
+            deadlineAt: nextDeadline ? nextDeadline.toISOString() : null,
+          },
+          notifyKind: 'notify-checklist-deadline-changed',
+        }),
+      );
+    }
+    await enqueueOutboxJobs(jobs);
+    return {
+      action: 'deadline',
       scope: params.scope,
       titleAr: source.titleAr,
       results,

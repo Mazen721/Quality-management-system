@@ -30,7 +30,8 @@ let cachedCairoFontCss: string | null = null;
 let cachedLogoDataUrl: string | null | undefined;
 let browserPromise: Promise<Browser> | null = null;
 
-function buildCairoFontFaceCss(): string {
+/** Embedded Cairo @font-face CSS (base64 woff2), shared by report builders. */
+export function buildCairoFontFaceCss(): string {
   if (cachedCairoFontCss !== null) {
     return cachedCairoFontCss;
   }
@@ -61,7 +62,8 @@ function buildCairoFontFaceCss(): string {
   return cachedCairoFontCss;
 }
 
-function resolveLogoDataUrl(): string | null {
+/** University logo as a data URL, shared by report builders. */
+export function resolveLogoDataUrl(): string | null {
   if (cachedLogoDataUrl !== undefined) {
     return cachedLogoDataUrl;
   }
@@ -409,20 +411,29 @@ async function resetBrowserInstance(): Promise<void> {
   }
 }
 
-async function renderPdfOnce(html: string): Promise<Buffer> {
+export interface HtmlPdfOptions {
+  landscape?: boolean;
+  footerTextAr?: string;
+}
+
+async function renderPdfOnce(
+  html: string,
+  options: HtmlPdfOptions = {},
+): Promise<Buffer> {
   const browser = await getBrowserInstance();
   const page = await browser.newPage();
   try {
     await page.setContent(html, { waitUntil: 'domcontentloaded' });
     await page.evaluate(() => document.fonts.ready);
+    const footerTextAr =
+      options.footerTextAr ?? 'نظام إدارة الجودة — جامعة المنصورة الأهلية';
     const pdfUint8 = await page.pdf({
       format: 'A4',
-      landscape: true,
+      landscape: options.landscape ?? true,
       printBackground: true,
       displayHeaderFooter: true,
       headerTemplate: '<span></span>',
-      footerTemplate:
-        '<div style="width:100%;font-size:9px;color:#64748b;padding:0 12mm;display:flex;justify-content:space-between;direction:rtl;"><span>نظام إدارة الجودة — جامعة المنصورة الأهلية</span><span>صفحة <span class="pageNumber"></span> من <span class="totalPages"></span></span></div>',
+      footerTemplate: `<div style="width:100%;font-size:9px;color:#64748b;padding:0 12mm;display:flex;justify-content:space-between;direction:rtl;font-family:sans-serif;"><span>${footerTextAr}</span><span>صفحة <span class="pageNumber"></span> من <span class="totalPages"></span></span></div>`,
       margin: { top: '12mm', bottom: '16mm', left: '10mm', right: '10mm' },
     });
     return Buffer.from(pdfUint8);
@@ -431,9 +442,16 @@ async function renderPdfOnce(html: string): Promise<Buffer> {
   }
 }
 
-async function htmlToPdfBuffer(html: string): Promise<Buffer> {
+/**
+ * HTML -> PDF through the shared Chromium (sparticuz on serverless,
+ * local Chrome/Chromium in dev). One retry with a fresh browser.
+ */
+export async function htmlToPdfBuffer(
+  html: string,
+  options: HtmlPdfOptions = {},
+): Promise<Buffer> {
   try {
-    return await renderPdfOnce(html);
+    return await renderPdfOnce(html, options);
   } catch (firstError) {
     // A cold-start launch failure or a crashed shared browser is usually
     // transient: drop the singleton and retry once with a fresh browser
@@ -444,7 +462,7 @@ async function htmlToPdfBuffer(html: string): Promise<Buffer> {
     });
     await resetBrowserInstance();
     try {
-      return await renderPdfOnce(html);
+      return await renderPdfOnce(html, options);
     } catch (secondError) {
       logger.error('PDF report render retry failed', {
         component: 'pdf-report',
