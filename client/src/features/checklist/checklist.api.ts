@@ -1,6 +1,9 @@
 import {
   API_ERROR_CODES,
+  type AddChecklistItemInput,
   type ChecklistDirectUploadIntentDto,
+  type ChecklistItemEditResultDto,
+  type ChecklistItemScope,
   type ChecklistFacultyPageDto,
   type ChecklistFileUrlDto,
   type ChecklistHomeDto,
@@ -292,4 +295,49 @@ export async function openChecklistVersionFile(
   await openChecklistAsset(
     `/checklist/slots/${slotId}/versions/${versionNumber}`,
   );
+}
+
+export async function addChecklistItem(
+  facultyId: string,
+  input: AddChecklistItemInput,
+): Promise<ChecklistItemEditResultDto> {
+  const res = await apiRequest<ChecklistItemEditResultDto>(
+    `/checklist/faculties/${facultyId}/items`,
+    { method: 'POST', body: input },
+  );
+  return res.data;
+}
+
+export async function renameChecklistItem(
+  itemId: string,
+  titleAr: string,
+  scope: ChecklistItemScope,
+): Promise<ChecklistItemEditResultDto> {
+  const res = await apiRequest<ChecklistItemEditResultDto>(
+    `/checklist/items/${itemId}`,
+    { method: 'PATCH', body: { titleAr, scope } },
+  );
+  return res.data;
+}
+
+export async function removeChecklistItem(
+  itemId: string,
+  scope: ChecklistItemScope,
+): Promise<ChecklistItemEditResultDto> {
+  const res = await apiRequest<ChecklistItemEditResultDto>(
+    `/checklist/items/${itemId}/remove`,
+    { method: 'POST', body: { scope } },
+  );
+  return res.data;
+}
+
+export async function restoreChecklistItem(
+  itemId: string,
+  scope: ChecklistItemScope,
+): Promise<ChecklistItemEditResultDto> {
+  const res = await apiRequest<ChecklistItemEditResultDto>(
+    `/checklist/items/${itemId}/restore`,
+    { method: 'POST', body: { scope } },
+  );
+  return res.data;
 }

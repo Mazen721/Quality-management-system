@@ -3,9 +3,12 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CHECKLIST_STATUSES,
+  CHECKLIST_VERSION_OUTCOMES,
+  CHECKLIST_VERSION_OUTCOME_LABELS_AR,
   type ChecklistCountsDto,
   type ChecklistFacultyPageDto,
   type ChecklistSlotDto,
+  type ChecklistVersionOutcome,
 } from '@qms/shared';
 import { LoadingSkeleton } from '@/components/shared/LoadingSkeleton';
 import { ApiClientError } from '@/lib/api-client';
@@ -19,7 +22,11 @@ import {
   requestChecklistModification,
   uploadChecklistFile,
 } from './checklist.api';
-import { formatChecklistDate } from './checklist-format';
+import {
+  formatChecklistDate,
+  formatChecklistDateTime,
+} from './checklist-format';
+import { ChecklistItemsEditor } from './ChecklistItemsEditor';
 import {
   CenterPill,
   CountsLine,
@@ -66,6 +73,14 @@ const BTN_GHOST = `${BTN} border-[1.5px] border-[#e2e8f0] bg-white text-navy hov
 const BTN_GOLD = `${BTN} bg-gold text-navy-dark hover:bg-gold-light`;
 const BTN_APPROVE = `${BTN} bg-[#15803d] text-white hover:bg-[#166534]`;
 const BTN_REJECT = `${BTN} border-[1.5px] border-[#f3b8c6] bg-white text-[#be123c] hover:bg-[#fff1f2]`;
+
+const OUTCOME_STYLES: Record<ChecklistVersionOutcome, string> = {
+  [CHECKLIST_VERSION_OUTCOMES.APPROVED]: 'bg-[#dcfce7] text-[#15803d]',
+  [CHECKLIST_VERSION_OUTCOMES.MODIFICATION_REQUESTED]:
+    'bg-[#ffe4e6] text-[#be123c]',
+  [CHECKLIST_VERSION_OUTCOMES.WAITING_REVIEW]: 'bg-[#fef3c7] text-[#b45309]',
+  [CHECKLIST_VERSION_OUTCOMES.SUPERSEDED]: 'bg-[#e8edf3] text-[#64748b]',
+};
 
 function SlotRow({
   slot,
@@ -234,15 +249,15 @@ function SlotRow({
             </>
           ) : null}
 
-          {version && version.versionNumber > 1 ? (
-            <button
-              type="button"
-              className={cn(BTN_GHOST, 'flex-1 lg:flex-none')}
-              onClick={() => setVersionsOpen((open) => !open)}
-            >
-              الإصدارات ({version.versionNumber})
-            </button>
-          ) : null}
+          <button
+            type="button"
+            aria-expanded={versionsOpen}
+            className={cn(BTN_GHOST, 'flex-1 lg:flex-none')}
+            onClick={() => setVersionsOpen((open) => !open)}
+          >
+            النسخ السابقة
+            {slot.versionCount > 0 ? ` (${slot.versionCount})` : ''}
+          </button>
         </div>
       </div>
 
@@ -379,39 +394,88 @@ function SlotRow({
       ) : null}
 
       {versionsOpen ? (
-        <div className="mt-3 rounded-[12px] bg-[#f8fafc] p-4">
+        <div className="mt-3 rounded-[12px] border border-[#e2e8f0] bg-[#f8fafc] p-4">
+          <h3 className="font-black text-navy">النسخ السابقة</h3>
           {versionsQuery.isPending ? (
-            <p className="text-sm font-bold text-[#64748b]">جاري تحميل الإصدارات…</p>
+            <p className="mt-2 text-sm font-bold text-[#64748b]">
+              جاري تحميل النسخ السابقة…
+            </p>
           ) : versionsQuery.isError ? (
-            <p className="text-sm font-bold text-[#be123c]">
-              {errorMessageAr(versionsQuery.error, 'تعذر تحميل الإصدارات.')}
+            <p className="mt-2 text-sm font-bold text-[#be123c]">
+              {errorMessageAr(
+                versionsQuery.error,
+                'تعذر تحميل النسخ السابقة.',
+              )}
+            </p>
+          ) : versionsQuery.data.length === 0 ? (
+            <p className="mt-2 text-sm font-bold text-[#64748b]">
+              لسه ما اترفعش أي ملف للبند ده، فمافيش نسخ سابقة.
             </p>
           ) : (
-            <ul className="space-y-1.5">
+            <ul className="mt-3 space-y-2.5">
               {versionsQuery.data.map((v) => (
-                <li key={v.versionNumber}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenErrorAr(null);
-                      openChecklistVersionFile(slot.id, v.versionNumber).catch(
-                        (err: unknown) =>
+                <li
+                  key={v.id}
+                  className={cn(
+                    'rounded-[10px] border bg-white p-3.5',
+                    v.isCurrent
+                      ? 'border-gold'
+                      : 'border-[#e2e8f0]',
+                  )}
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <p className="min-w-0 flex-1 basis-full font-extrabold text-navy-dark lg:basis-auto">
+                      النسخة {v.versionNumber} — {v.originalFilename}
+                    </p>
+                    {v.isCurrent ? (
+                      <span className="inline-flex shrink-0 items-center rounded-full bg-gold px-3 py-1 text-[13px] font-extrabold text-navy-dark">
+                        النسخة الحالية
+                      </span>
+                    ) : null}
+                    <span
+                      className={cn(
+                        'inline-flex shrink-0 items-center rounded-full px-3 py-1 text-[13px] font-extrabold',
+                        OUTCOME_STYLES[v.outcome],
+                      )}
+                    >
+                      {CHECKLIST_VERSION_OUTCOME_LABELS_AR[v.outcome]}
+                    </span>
+                    <button
+                      type="button"
+                      className={BTN_GHOST}
+                      onClick={() => {
+                        setOpenErrorAr(null);
+                        openChecklistVersionFile(
+                          slot.id,
+                          v.versionNumber,
+                        ).catch((err: unknown) =>
                           setOpenErrorAr(
                             errorMessageAr(
                               err,
-                              'تعذر فتح هذا الإصدار؛ تأكد من الإنترنت وحاول مرة أخرى.',
+                              'تعذر فتح هذه النسخة؛ تأكد من الإنترنت وحاول مرة أخرى.',
                             ),
                           ),
-                      );
-                    }}
-                    className="w-full rounded-[8px] px-2 py-1.5 text-start text-sm font-semibold text-navy hover:bg-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
-                  >
-                    الإصدار {v.versionNumber} — {v.originalFilename} ·{' '}
-                    {formatChecklistDate(v.uploadedAt)}
-                    {v.uploadedByNameAr ? ` · ${v.uploadedByNameAr}` : ''}
-                    {v.isCurrent ? ' · الحالي' : ''}
-                    {v.uploadNoteAr ? ` · ${v.uploadNoteAr}` : ''}
-                  </button>
+                        );
+                      }}
+                    >
+                      فتح الملف
+                    </button>
+                  </div>
+                  <p className="mt-1.5 text-[13.5px] font-semibold text-[#64748b]">
+                    رُفعت {formatChecklistDateTime(v.uploadedAt)}
+                    {v.uploadedByNameAr ? ` · رفعها ${v.uploadedByNameAr}` : ''}
+                  </p>
+                  {v.uploadNoteAr ? (
+                    <p className="mt-1 text-[13.5px] font-semibold text-[#475569]">
+                      ملاحظة الرفع: {v.uploadNoteAr}
+                    </p>
+                  ) : null}
+                  {v.reviewNoteAr ? (
+                    <p className="mt-1.5 inline-block rounded-[8px] bg-[#ffe4e6] px-2.5 py-1 text-[13.5px] font-bold text-[#be123c]">
+                      ملاحظة المركز على النسخة دي: {v.reviewNoteAr}
+                      {v.reviewedByNameAr ? ` (${v.reviewedByNameAr})` : ''}
+                    </p>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -677,12 +741,25 @@ export function FacultyChecklistPage({
         </div>
       </section>
 
+      <ChecklistItemsEditor
+        page={page}
+        onDone={(messageAr) => {
+          setBanner({ kind: 'success', textAr: messageAr });
+          void queryClient.invalidateQueries({
+            queryKey: ['checklist-faculty', facultyId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ['checklist-home'],
+          });
+        }}
+      />
+
       <section className="overflow-hidden rounded-[18px] border border-[#e2e8f0] bg-white shadow-card">
         {page.slots.map((slot, index) => {
           const previous = page.slots[index - 1];
           const showGroupTitle =
             slot.isSubSlot &&
-            (!previous || previous.groupNumber !== slot.groupNumber);
+            (!previous || previous.itemKey !== slot.itemKey);
           return (
             <Fragment key={slot.id}>
               {showGroupTitle ? (

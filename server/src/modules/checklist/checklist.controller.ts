@@ -2,8 +2,11 @@ import fs from 'node:fs/promises';
 import type { NextFunction, Request, Response } from 'express';
 import {
   checklistUploadFieldsSchema,
+  type AddChecklistItemInput,
   type ChecklistDirectUploadCompleteInput,
   type ChecklistDirectUploadIntentInput,
+  type ChecklistItemScopeInput,
+  type RenameChecklistItemInput,
   type RequestModificationInput,
 } from '@qms/shared';
 import { getAuthenticatedActor } from '../../middlewares/rbac.middleware.js';
@@ -257,6 +260,95 @@ export class ChecklistController {
         versionNumber: Number(req.params.versionNumber),
         res,
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async addItem(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      sendSuccess(
+        res,
+        await ChecklistService.addItem({
+          actor,
+          facultyId: String(req.params.facultyId),
+          input: req.body as AddChecklistItemInput,
+          req,
+        }),
+        201,
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async renameItem(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      const body = req.body as RenameChecklistItemInput;
+      sendSuccess(
+        res,
+        await ChecklistService.renameItem({
+          actor,
+          itemId: String(req.params.itemId),
+          titleAr: body.titleAr,
+          scope: body.scope,
+          req,
+        }),
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async removeItem(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      const body = req.body as ChecklistItemScopeInput;
+      sendSuccess(
+        res,
+        await ChecklistService.removeItem({
+          actor,
+          itemId: String(req.params.itemId),
+          scope: body.scope,
+          req,
+        }),
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async restoreItem(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      const actor = getAuthenticatedActor(req);
+      const body = req.body as ChecklistItemScopeInput;
+      sendSuccess(
+        res,
+        await ChecklistService.restoreItem({
+          actor,
+          itemId: String(req.params.itemId),
+          scope: body.scope,
+          req,
+        }),
+      );
     } catch (err) {
       next(err);
     }

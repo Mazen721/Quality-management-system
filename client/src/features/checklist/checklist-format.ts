@@ -13,6 +13,23 @@ export function formatChecklistDate(iso: string | null | undefined): string {
   return CHECKLIST_DATE_FORMATTER.format(date);
 }
 
+const CHECKLIST_DATETIME_FORMATTER = new Intl.DateTimeFormat('ar-EG', {
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
+export function formatChecklistDateTime(
+  iso: string | null | undefined,
+): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return CHECKLIST_DATETIME_FORMATTER.format(date);
+}
+
 /** The one small hint chip on a faculty card, most urgent first. */
 export function facultyHint(counts: ChecklistCountsDto): {
   labelAr: string;

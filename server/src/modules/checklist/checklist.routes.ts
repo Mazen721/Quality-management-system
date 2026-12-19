@@ -3,10 +3,14 @@ import { z } from 'zod';
 import {
   API_ERROR_CODES,
   USER_ROLES,
+  addChecklistItemSchema,
   checklistDirectUploadCompleteSchema,
   checklistDirectUploadIntentSchema,
   checklistFacultyIdParamSchema,
+  checklistItemIdParamSchema,
+  checklistItemScopeInputSchema,
   checklistSlotIdParamSchema,
+  renameChecklistItemSchema,
   objectIdSchema,
   requestModificationSchema,
 } from '@qms/shared';
@@ -142,4 +146,42 @@ checklistRouter.get(
   '/slots/:slotId/file',
   validateRequest({ params: checklistSlotIdParamSchema }),
   ChecklistController.download,
+);
+
+// Centre edits checklist items: add / rename / remove / restore, each
+// for one faculty or all faculties (role enforced in the service).
+checklistRouter.post(
+  '/faculties/:facultyId/items',
+  validateRequest({
+    params: checklistFacultyIdParamSchema,
+    body: addChecklistItemSchema,
+  }),
+  ChecklistController.addItem,
+);
+
+checklistRouter.patch(
+  '/items/:itemId',
+  validateRequest({
+    params: checklistItemIdParamSchema,
+    body: renameChecklistItemSchema,
+  }),
+  ChecklistController.renameItem,
+);
+
+checklistRouter.post(
+  '/items/:itemId/remove',
+  validateRequest({
+    params: checklistItemIdParamSchema,
+    body: checklistItemScopeInputSchema,
+  }),
+  ChecklistController.removeItem,
+);
+
+checklistRouter.post(
+  '/items/:itemId/restore',
+  validateRequest({
+    params: checklistItemIdParamSchema,
+    body: checklistItemScopeInputSchema,
+  }),
+  ChecklistController.restoreItem,
 );

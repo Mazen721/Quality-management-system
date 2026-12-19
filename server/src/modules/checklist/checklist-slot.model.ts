@@ -24,10 +24,10 @@ const checklistSlotSchema = new Schema(
       ref: 'Program',
       default: null,
     },
-    itemKey: { type: String, required: true, trim: true, maxlength: 60 },
+    itemKey: { type: String, required: true, trim: true, maxlength: 80 },
     /** Year label, program id hex, or '' for single slots. */
     subKey: { type: String, default: '', trim: true, maxlength: 60 },
-    groupNumber: { type: Number, required: true, min: 1, max: 13 },
+    groupNumber: { type: Number, required: true, min: 1 },
     groupTitleAr: { type: String, required: true, trim: true, maxlength: 200 },
     titleAr: { type: String, required: true, trim: true, maxlength: 200 },
     sortOrder: { type: Number, required: true },

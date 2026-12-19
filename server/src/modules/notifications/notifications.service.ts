@@ -830,6 +830,28 @@ export class NotificationsService {
     });
   }
 
+  static async notifyChecklistItemsChanged(params: {
+    itemId: Types.ObjectId;
+    facultyId: Types.ObjectId;
+    itemTitleAr: string;
+    changeAr: string;
+  }): Promise<void> {
+    const directors = deduplicateRecipients(
+      await findActiveFacultyDirectors([params.facultyId]),
+    );
+    await dispatchNotifications({
+      recipients: directors,
+      type: NOTIFICATION_TYPES.CHECKLIST_ITEMS_CHANGED,
+      titleAr: 'المركز عدّل بنود ملف الكلية',
+      bodyAr: `${params.changeAr}: «${params.itemTitleAr}». افتح ملف الكلية عشان تشوف البنود الحالية ونسبتكم بعد التعديل.`,
+      entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_ITEM,
+      entityId: params.itemId,
+      eventId: null,
+      submissionId: null,
+      actionPath: `/faculties/${params.facultyId.toHexString()}`,
+    });
+  }
+
   // ---- 003-training notifications ----
 
   static async notifyTrainingCoursePublished(params: {

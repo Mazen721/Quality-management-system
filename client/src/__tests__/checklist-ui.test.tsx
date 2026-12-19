@@ -6,6 +6,7 @@ import {
   CHECKLIST_STATUSES,
   type ChecklistFacultyPageDto,
   type ChecklistHomeDto,
+  type ChecklistItemDto,
   type ChecklistSlotDto,
   type ChecklistVersionDto,
 } from '@qms/shared';
@@ -97,6 +98,7 @@ function slot(partial: Partial<ChecklistSlotDto>): ChecklistSlotDto {
     },
     reviewNoteAr: null,
     reviewNoteAt: null,
+    versionCount: 1,
     updatedAt: '2026-11-18T09:00:00.000Z',
     ...partial,
   };
@@ -106,7 +108,13 @@ const FACULTY_PAGE: ChecklistFacultyPageDto = {
   facultyId: '65f0000000000000000000a2',
   facultyNameAr: 'كلية الآداب والعلوم الإنسانية',
   counts: HOME.faculties[1].counts,
-  permissions: { canUpload: false, canReview: true, canUploadUniversityPlan: true },
+  items: [],
+  permissions: {
+    canUpload: false,
+    canReview: true,
+    canUploadUniversityPlan: true,
+    canEditItems: false,
+  },
   slots: [
     slot({
       id: '65f0000000000000000000b0',
@@ -327,6 +335,7 @@ describe('002 checklist client UI', () => {
         item.id === baseSlot.id && item.currentVersion
           ? {
               ...item,
+              versionCount: 2,
               currentVersion: {
                 ...item.currentVersion,
                 versionNumber: 2,
@@ -337,6 +346,7 @@ describe('002 checklist client UI', () => {
     };
     const versions: ChecklistVersionDto[] = [
       {
+        id: '65f0000000000000000000f2',
         versionNumber: 2,
         originalFilename: 'الخطة.pdf',
         fileFormat: 'PDF',
@@ -345,8 +355,13 @@ describe('002 checklist client UI', () => {
         uploadedByNameAr: 'د. سامح',
         uploadNoteAr: null,
         isCurrent: true,
+        outcome: 'WAITING_REVIEW',
+        reviewNoteAr: null,
+        reviewedAt: null,
+        reviewedByNameAr: null,
       },
       {
+        id: '65f0000000000000000000f1',
         versionNumber: 1,
         originalFilename: 'الخطة-القديمة.pdf',
         fileFormat: 'PDF',
@@ -355,6 +370,10 @@ describe('002 checklist client UI', () => {
         uploadedByNameAr: 'د. سامح',
         uploadNoteAr: null,
         isCurrent: false,
+        outcome: 'MODIFICATION_REQUESTED',
+        reviewNoteAr: 'حدّثوا الأرقام',
+        reviewedAt: '2026-10-02T09:00:00.000Z',
+        reviewedByNameAr: 'مدير المركز',
       },
     ];
 
@@ -385,13 +404,22 @@ describe('002 checklist client UI', () => {
       <FacultyChecklistPage facultyId="65f0000000000000000000a2" />,
     );
 
-    fireEvent.click(
-      await screen.findByRole('button', { name: /الإصدارات \(2\)/ }),
-    );
-    const historyButton = await screen.findByRole('button', {
-      name: /الإصدار 1 — الخطة-القديمة\.pdf/,
+    // The history button is visible on every slot, with the count.
+    const historyButtons = await screen.findAllByRole('button', {
+      name: /النسخ السابقة/,
     });
-    fireEvent.click(historyButton);
+    expect(historyButtons.length).toBe(pageWithVersions.slots.length);
+    fireEvent.click(
+      screen.getByRole('button', { name: /النسخ السابقة \(2\)/ }),
+    );
+    expect(await screen.findByText(/النسخة 1 — الخطة-القديمة\.pdf/)).toBeTruthy();
+    expect(screen.getByText('النسخة الحالية')).toBeTruthy();
+    expect(screen.getByText('اتطلب تعديلها')).toBeTruthy();
+    expect(
+      screen.getByText(/ملاحظة المركز على النسخة دي: حدّثوا الأرقام/),
+    ).toBeTruthy();
+    const openButtons = screen.getAllByRole('button', { name: 'فتح الملف' });
+    fireEvent.click(openButtons[openButtons.length - 1]);
 
     await waitFor(() => {
       expect(open).toHaveBeenCalledWith(
@@ -405,5 +433,150 @@ describe('002 checklist client UI', () => {
         url.includes(`/checklist/slots/${baseSlot.id}/versions/1/file-url`),
       ),
     ).toBe(true);
+  });
+
+  it('centre editor: add item for all faculties asks confirm with percentage effect, removed items restorable', async () => {
+    const items: ChecklistItemDto[] = [
+      {
+        id: '65f0000000000000000000c1',
+        facultyId: '65f0000000000000000000a2',
+        itemKey: 'faculty-strategic-plan',
+        titleAr: 'الخطة الاستراتيجية للكلية',
+        itemType: 'single',
+        years: [],
+        fileKind: 'document',
+        groupNumber: 2,
+        isActive: true,
+        isTemplate: true,
+        slotCount: 1,
+        approvedSlotCount: 1,
+        filedSlotCount: 1,
+      },
+      {
+        id: '65f0000000000000000000c2',
+        facultyId: '65f0000000000000000000a2',
+        itemKey: 'student-guide',
+        titleAr: 'دليل الطالب',
+        itemType: 'single',
+        years: [],
+        fileKind: 'document',
+        groupNumber: 12,
+        isActive: false,
+        isTemplate: true,
+        slotCount: 1,
+        approvedSlotCount: 0,
+        filedSlotCount: 1,
+      },
+    ];
+    const centrePage: ChecklistFacultyPageDto = {
+      ...FACULTY_PAGE,
+      items,
+      permissions: { ...FACULTY_PAGE.permissions, canEditItems: true },
+    };
+    const calls: Array<{ url: string; method: string; body: unknown }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      calls.push({
+        url,
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      if (url.includes('/checklist/faculties/') && url.endsWith('/items')) {
+        return jsonResponse(
+          {
+            success: true,
+            data: {
+              action: 'added',
+              scope: 'all',
+              titleAr: 'خطة خدمة المجتمع',
+              results: [
+                {
+                  facultyId: centrePage.facultyId,
+                  facultyNameAr: centrePage.facultyNameAr,
+                  status: 'done',
+                  messageAr: 'اتضاف البند',
+                  slotCount: 1,
+                },
+              ],
+            },
+          },
+          201,
+        );
+      }
+      if (url.includes('/checklist/faculties/')) {
+        return jsonResponse({ success: true, data: centrePage });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    renderPage(
+      <FacultyChecklistPage facultyId="65f0000000000000000000a2" />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'تعديل البنود' }),
+    );
+    expect(screen.getByText('بنود محذوفة')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'استرجاع البند' })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('اسم البند'), {
+      target: { value: 'خطة خدمة المجتمع' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'كل الكليات' }));
+    fireEvent.click(screen.getByRole('button', { name: 'إضافة البند' }));
+
+    // Confirm dialog explains scope + percentage effect before sending.
+    expect(await screen.findByText('تأكيد تعديل البنود')).toBeTruthy();
+    expect(screen.getByText(/هيتطبق على كل الكليات/)).toBeTruthy();
+    expect(screen.getByText(/بدل 61%/)).toBeTruthy();
+    expect(calls.some((c) => c.url.endsWith('/items'))).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'أيوه، نفّذ' }));
+    await waitFor(() => {
+      const call = calls.find((c) => c.url.endsWith('/items'));
+      expect(call?.method).toBe('POST');
+      expect(call?.body).toMatchObject({
+        titleAr: 'خطة خدمة المجتمع',
+        itemType: 'single',
+        scope: 'all',
+      });
+    });
+    expect(await screen.findByText(/اتنفذ التعديل على 1 كلية/)).toBeTruthy();
+  });
+
+  it('empty history shows Arabic empty state; faculty page has no item editor', async () => {
+    const facultyView: ChecklistFacultyPageDto = {
+      ...FACULTY_PAGE,
+      permissions: {
+        canUpload: true,
+        canReview: false,
+        canUploadUniversityPlan: false,
+        canEditItems: false,
+      },
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/versions')) {
+        return jsonResponse({ success: true, data: [] });
+      }
+      if (url.includes('/checklist/faculties/')) {
+        return jsonResponse({ success: true, data: facultyView });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    renderPage(
+      <FacultyChecklistPage facultyId="65f0000000000000000000a2" />,
+    );
+
+    expect(await screen.findByText('كلية الآداب والعلوم الإنسانية')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'تعديل البنود' })).toBeNull();
+    const historyButtons = screen.getAllByRole('button', {
+      name: /النسخ السابقة/,
+    });
+    fireEvent.click(historyButtons[historyButtons.length - 1]);
+    expect(
+      await screen.findByText(/لسه ما اترفعش أي ملف للبند ده/),
+    ).toBeTruthy();
   });
 });

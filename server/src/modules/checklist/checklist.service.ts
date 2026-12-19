@@ -9,7 +9,10 @@ import {
   CHECKLIST_DOCUMENT_MAX_MB,
   CHECKLIST_FILE_FORMATS,
   CHECKLIST_ITEM_KEYS,
+  CHECKLIST_ITEM_TYPES,
   CHECKLIST_STATUSES,
+  CHECKLIST_VERSION_OUTCOMES,
+  defaultChecklistYears,
   CHECKLIST_TEMPLATE,
   CHECKLIST_VIDEO_MAX_MB,
   POLYMORPHIC_ENTITY_TYPES,
@@ -21,10 +24,15 @@ import {
   type ChecklistFacultyPageDto,
   type ChecklistFileUrlDto,
   type ChecklistFileFormat,
+  type AddChecklistItemInput,
   type ChecklistHomeDto,
-  type ChecklistItemKey,
+  type ChecklistItemDto,
+  type ChecklistItemEditResultDto,
+  type ChecklistItemScope,
+  type ChecklistItemType,
   type ChecklistSlotDto,
   type ChecklistVersionDto,
+  type ChecklistVersionOutcome,
 } from '@qms/shared';
 import type { AuthenticatedActor } from '../../middlewares/auth.middleware.js';
 import {
@@ -56,7 +64,15 @@ import {
   type ChecklistSlotDocument,
   type ChecklistSlotRaw,
 } from './checklist-slot.model.js';
+import {
+  ChecklistItemModel,
+  type ChecklistItemDocument,
+  type ChecklistItemRaw,
+} from './checklist-item.model.js';
 import { ChecklistSyncStateModel } from './checklist-sync-state.model.js';
+import { ChecklistVersionReviewModel } from './checklist-version-review.model.js';
+import { logger } from '../../utils/logger.js';
+import { UserModel } from '../users/user.model.js';
 
 /**
  * 002-simplify service.
@@ -66,11 +82,13 @@ import { ChecklistSyncStateModel } from './checklist-sync-state.model.js';
  * the affected faculty immediately with a single unordered bulkWrite.
  */
 
-const CHECKLIST_SYNC_VERSION = 1;
+const CHECKLIST_SYNC_VERSION = 2;
 
 /** Derived from template content — no manual version bump to forget. */
 export const CHECKLIST_TEMPLATE_HASH = createHash('sha256')
-  .update(JSON.stringify(CHECKLIST_TEMPLATE))
+  // The suffix forces one re-bootstrap after the item-definitions round
+  // so existing faculties get their per-faculty item rows materialised.
+  .update(JSON.stringify(CHECKLIST_TEMPLATE) + ':items-v1')
   .digest('hex')
   .slice(0, 32);
 const CHECKLIST_SYNC_STATE_ID = 'slots';
@@ -78,7 +96,7 @@ const CHECKLIST_SYNC_STATE_ID = 'slots';
 interface SlotSeed {
   facultyId: Types.ObjectId | null;
   programId: Types.ObjectId | null;
-  itemKey: ChecklistItemKey;
+  itemKey: string;
   subKey: string;
   groupNumber: number;
   groupTitleAr: string;
@@ -88,57 +106,92 @@ interface SlotSeed {
   countedInPercentage: boolean;
 }
 
+/**
+ * Materialise the template items as per-faculty definitions the first
+ * time a faculty is seen (existing faculties and brand-new ones alike).
+ * Once definitions exist they are the source of truth: centre renames
+ * and removals are never overwritten by a later sync.
+ */
+export async function ensureChecklistItemDefinitions(
+  facultyId: Types.ObjectId,
+): Promise<ChecklistItemRaw[]> {
+  const existing = await ChecklistItemModel.find({ facultyId })
+    .sort({ sortOrder: 1 })
+    .lean<ChecklistItemRaw[]>();
+  if (existing.length > 0) return existing;
+
+  const definitions = CHECKLIST_TEMPLATE.filter(
+    (item) => !item.isUniversityPlan,
+  ).map((item) => ({
+    facultyId,
+    itemKey: item.itemKey as string,
+    titleAr: item.titleAr,
+    itemType: item.isProgramItem
+      ? CHECKLIST_ITEM_TYPES.PROGRAM
+      : item.subLabels.length > 0
+        ? CHECKLIST_ITEM_TYPES.YEARLY
+        : CHECKLIST_ITEM_TYPES.SINGLE,
+    years: [...item.subLabels],
+    fileKind: item.fileKind,
+    groupNumber: item.groupNumber,
+    sortOrder: item.groupNumber * 100,
+    isActive: true,
+    isTemplate: true,
+  }));
+  try {
+    await ChecklistItemModel.insertMany(definitions, { ordered: false });
+  } catch {
+    // A concurrent first sync may have inserted them; the unique index
+    // kept us consistent either way.
+  }
+  return ChecklistItemModel.find({ facultyId })
+    .sort({ sortOrder: 1 })
+    .lean<ChecklistItemRaw[]>();
+}
+
 function buildFacultySlotSeeds(
   facultyId: Types.ObjectId,
   programs: readonly ProgramRaw[],
+  items: readonly ChecklistItemRaw[],
 ): SlotSeed[] {
   const seeds: SlotSeed[] = [];
-  for (const item of CHECKLIST_TEMPLATE) {
-    if (item.isUniversityPlan) continue;
-    if (item.isProgramItem) {
+  for (const item of items) {
+    if (!item.isActive) continue;
+    const base = {
+      facultyId,
+      itemKey: item.itemKey,
+      groupNumber: item.groupNumber,
+      groupTitleAr: item.titleAr,
+      fileKind: item.fileKind as 'document' | 'video',
+      countedInPercentage: true,
+    };
+    if (item.itemType === CHECKLIST_ITEM_TYPES.PROGRAM) {
       programs.forEach((program, index) => {
         seeds.push({
-          facultyId,
+          ...base,
           programId: program._id,
-          itemKey: item.itemKey,
           subKey: program._id.toHexString(),
-          groupNumber: item.groupNumber,
-          groupTitleAr: item.titleAr,
           titleAr: program.nameAr,
-          sortOrder: item.groupNumber * 100 + index,
-          fileKind: item.fileKind,
-          countedInPercentage: true,
+          sortOrder: item.sortOrder + index,
         });
       });
-      continue;
-    }
-    if (item.subLabels.length === 0) {
-      seeds.push({
-        facultyId,
-        programId: null,
-        itemKey: item.itemKey,
-        subKey: '',
-        groupNumber: item.groupNumber,
-        groupTitleAr: item.titleAr,
-        titleAr: item.titleAr,
-        sortOrder: item.groupNumber * 100,
-        fileKind: item.fileKind,
-        countedInPercentage: true,
+    } else if (item.itemType === CHECKLIST_ITEM_TYPES.YEARLY) {
+      item.years.forEach((label, index) => {
+        seeds.push({
+          ...base,
+          programId: null,
+          subKey: label,
+          titleAr: label,
+          sortOrder: item.sortOrder + index,
+        });
       });
     } else {
-      item.subLabels.forEach((label, index) => {
-        seeds.push({
-          facultyId,
-          programId: null,
-          itemKey: item.itemKey,
-          subKey: label,
-          groupNumber: item.groupNumber,
-          groupTitleAr: item.titleAr,
-          titleAr: label,
-          sortOrder: item.groupNumber * 100 + index,
-          fileKind: item.fileKind,
-          countedInPercentage: true,
-        });
+      seeds.push({
+        ...base,
+        programId: null,
+        subKey: '',
+        titleAr: item.titleAr,
+        sortOrder: item.sortOrder,
       });
     }
   }
@@ -215,23 +268,43 @@ export async function ensureUniversityPlanSlot(): Promise<void> {
 export async function ensureChecklistSlotsForFaculty(
   facultyId: Types.ObjectId,
 ): Promise<void> {
-  const programs = await ProgramModel.find({ facultyId, isActive: true })
-    .sort({ nameAr: 1 })
-    .lean<ProgramRaw[]>();
-  const seeds = buildFacultySlotSeeds(facultyId, programs);
+  const [programs, items] = await Promise.all([
+    ProgramModel.find({ facultyId, isActive: true })
+      .sort({ nameAr: 1 })
+      .lean<ProgramRaw[]>(),
+    ensureChecklistItemDefinitions(facultyId),
+  ]);
+  const seeds = buildFacultySlotSeeds(facultyId, programs, items);
   await upsertSlotSeeds(seeds);
-  // Slots of deactivated/removed programs: hide + uncount, keep file/status
-  // so reactivation restores them exactly as they were.
-  const activeProgramIds = programs.map((p) => p._id);
+
+  // Removed items: hide + uncount their slots, keep files/statuses so
+  // restoring the item brings everything back exactly as it was.
+  const activeItemKeys = items.filter((i) => i.isActive).map((i) => i.itemKey);
   await ChecklistSlotModel.updateMany(
     {
       facultyId,
-      itemKey: CHECKLIST_ITEM_KEYS.PROGRAM,
-      programId: { $nin: activeProgramIds },
+      countedInPercentage: true,
+      itemKey: { $nin: activeItemKeys },
       isActive: true,
     },
     { $set: { isActive: false } },
   );
+  // Slots of deactivated/removed programs under any program item.
+  const activeProgramIds = programs.map((p) => p._id);
+  for (const item of items) {
+    if (!item.isActive || item.itemType !== CHECKLIST_ITEM_TYPES.PROGRAM) {
+      continue;
+    }
+    await ChecklistSlotModel.updateMany(
+      {
+        facultyId,
+        itemKey: item.itemKey,
+        programId: { $nin: activeProgramIds },
+        isActive: true,
+      },
+      { $set: { isActive: false } },
+    );
+  }
 }
 
 export async function ensureAllChecklistSlots(): Promise<void> {
@@ -303,6 +376,9 @@ export async function prepareChecklistSlotsForDeletion(params: {
     });
   }
   await ChecklistSlotModel.deleteMany(filter);
+  if (params.facultyId) {
+    await ChecklistItemModel.deleteMany({ facultyId: params.facultyId });
+  }
 }
 
 export function computeChecklistCounts(
@@ -481,6 +557,18 @@ async function mapSlotsToDto(
         .lean<VersionWithUploader[]>()
     : [];
   const versionById = new Map(versions.map((v) => [v._id.toHexString(), v]));
+  const versionCounts = slots.length
+    ? await ChecklistFileVersionModel.aggregate<{
+        _id: Types.ObjectId;
+        count: number;
+      }>([
+        { $match: { slotId: { $in: slots.map((slot) => slot._id) } } },
+        { $group: { _id: '$slotId', count: { $sum: 1 } } },
+      ])
+    : [];
+  const versionCountBySlotId = new Map(
+    versionCounts.map((row) => [row._id.toHexString(), row.count]),
+  );
 
   return slots.map((slot) => {
     const version = slot.currentVersionId
@@ -491,7 +579,7 @@ async function mapSlotsToDto(
       id: slot._id.toHexString(),
       facultyId: slot.facultyId ? slot.facultyId.toHexString() : null,
       programId: slot.programId ? slot.programId.toHexString() : null,
-      itemKey: slot.itemKey as ChecklistItemKey,
+      itemKey: slot.itemKey,
       subKey: slot.subKey,
       groupNumber: slot.groupNumber,
       groupTitleAr: slot.groupTitleAr,
@@ -515,13 +603,14 @@ async function mapSlotsToDto(
         : null,
       reviewNoteAr: slot.reviewNoteAr ?? null,
       reviewNoteAt: slot.reviewNoteAt ? slot.reviewNoteAt.toISOString() : null,
+      versionCount: versionCountBySlotId.get(slot._id.toHexString()) ?? 0,
       updatedAt: slot.updatedAt.toISOString(),
     };
   });
 }
 
 function slotDisplayTitle(slot: ChecklistSlotRaw): string {
-  return slot.subKey && slot.itemKey !== CHECKLIST_ITEM_KEYS.PROGRAM
+  return slot.subKey
     ? `${slot.groupTitleAr} — ${slot.titleAr}`
     : slot.titleAr;
 }
@@ -1025,6 +1114,52 @@ async function respondWithVersionFile(
   stream.pipe(res);
 }
 
+/** Persist the centre decision against the exact version it judged. */
+async function recordVersionReview(params: {
+  slotId: Types.ObjectId;
+  versionId: Types.ObjectId | null;
+  outcome: ChecklistVersionOutcome;
+  noteAr: string | null;
+  actor: AuthenticatedActor;
+}): Promise<void> {
+  if (!params.versionId) return;
+  try {
+    const version = await ChecklistFileVersionModel.findById(params.versionId)
+      .select('versionNumber')
+      .lean<{ versionNumber: number }>();
+    if (!version) return;
+    await ChecklistVersionReviewModel.create({
+      slotId: params.slotId,
+      versionId: params.versionId,
+      versionNumber: version.versionNumber,
+      outcome: params.outcome,
+      noteAr: params.noteAr,
+      reviewedById: params.actor.objectId,
+    });
+  } catch (err) {
+    // History enrichment must never fail the review action itself; the
+    // slot state (status + live note) still carries the decision.
+    logger.error('checklist version review record failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+function canEditChecklistItems(actor: AuthenticatedActor): boolean {
+  return (
+    actor.role === USER_ROLES.CENTER_ADMIN ||
+    actor.role === USER_ROLES.SYSTEM_ADMIN
+  );
+}
+
+function assertCanEditChecklistItems(actor: AuthenticatedActor): void {
+  if (!canEditChecklistItems(actor)) {
+    throw forbidden(
+      'تعديل بنود ملف الكلية (إضافة أو حذف أو إعادة تسمية) من صلاحيات المركز فقط.',
+    );
+  }
+}
+
 export class ChecklistService {
   static async getHome(actor: AuthenticatedActor): Promise<ChecklistHomeDto> {
     if (
@@ -1080,17 +1215,22 @@ export class ChecklistService {
     ]);
 
     const ordered = [...(planSlot ? [planSlot] : []), ...facultySlots];
+    const canEditItems = canEditChecklistItems(actor);
     return {
       facultyId: faculty._id.toHexString(),
       facultyNameAr: faculty.nameAr,
       counts: computeChecklistCounts(facultySlots),
       slots: await mapSlotsToDto(ordered),
+      items: canEditItems
+        ? await ChecklistService.listItemsForFaculty(faculty._id)
+        : [],
       permissions: {
         canUpload:
           actor.role === USER_ROLES.FACULTY_UNIT_DIRECTOR &&
           Boolean(actor.facultyObjectId?.equals(faculty._id)),
         canReview: actor.role === USER_ROLES.CENTER_ADMIN,
         canUploadUniversityPlan: actor.role === USER_ROLES.CENTER_ADMIN,
+        canEditItems,
       },
     };
   }
@@ -1406,6 +1546,13 @@ export class ChecklistService {
       });
     }
     const titleAr = slotDisplayTitle(updated.toObject());
+    await recordVersionReview({
+      slotId: updated._id,
+      versionId: targetVersionId,
+      outcome: CHECKLIST_VERSION_OUTCOMES.APPROVED,
+      noteAr: null,
+      actor,
+    });
 
     const approveJobs: OutboxJobInput[] = [
       auditOutboxJob({
@@ -1498,6 +1645,13 @@ export class ChecklistService {
       });
     }
     const titleAr = slotDisplayTitle(updated.toObject());
+    await recordVersionReview({
+      slotId: updated._id,
+      versionId: targetVersionId,
+      outcome: CHECKLIST_VERSION_OUTCOMES.MODIFICATION_REQUESTED,
+      noteAr: params.noteAr,
+      actor,
+    });
 
     const modificationJobs: OutboxJobInput[] = [
       auditOutboxJob({
@@ -1535,24 +1689,90 @@ export class ChecklistService {
   ): Promise<ChecklistVersionDto[]> {
     const slot = await resolveReadableSlot(actor, slotId);
 
-    const versions = await ChecklistFileVersionModel.find({ slotId: slot._id })
-      .sort({ versionNumber: -1 })
-      .select(
-        'versionNumber originalFilename fileFormat byteSize createdAt uploadNoteAr uploadedById',
-      )
-      .populate('uploadedById', 'fullNameAr')
-      .lean<VersionWithUploader[]>();
+    const [versions, reviews] = await Promise.all([
+      ChecklistFileVersionModel.find({ slotId: slot._id })
+        .sort({ versionNumber: -1 })
+        .select(
+          'versionNumber originalFilename fileFormat byteSize createdAt uploadNoteAr uploadedById',
+        )
+        .populate('uploadedById', 'fullNameAr')
+        .lean<VersionWithUploader[]>(),
+      ChecklistVersionReviewModel.find({ slotId: slot._id })
+        .sort({ createdAt: -1 })
+        .populate('reviewedById', 'fullNameAr')
+        .lean<
+          Array<{
+            versionId: Types.ObjectId;
+            outcome: ChecklistVersionOutcome;
+            noteAr: string | null;
+            createdAt: Date;
+            reviewedById: Types.ObjectId | UploaderSummary | null;
+          }>
+        >(),
+    ]);
+    // Latest decision per version wins.
+    const reviewByVersionId = new Map<string, (typeof reviews)[number]>();
+    for (const review of reviews) {
+      const key = review.versionId.toHexString();
+      if (!reviewByVersionId.has(key)) reviewByVersionId.set(key, review);
+    }
+    const liveReviewerName = slot.reviewNoteById
+      ? populatedUploaderName(
+          await UserModel.findById(slot.reviewNoteById)
+            .select('fullNameAr')
+            .lean<UploaderSummary | null>(),
+        )
+      : null;
 
-    return versions.map((v) => ({
-      versionNumber: v.versionNumber,
-      originalFilename: v.originalFilename,
-      fileFormat: v.fileFormat as ChecklistFileFormat,
-      byteSize: v.byteSize,
-      uploadedAt: v.createdAt.toISOString(),
-      uploadedByNameAr: populatedUploaderName(v.uploadedById),
-      uploadNoteAr: v.uploadNoteAr ?? null,
-      isCurrent: Boolean(slot.currentVersionId?.equals(v._id)),
-    }));
+    return versions.map((v) => {
+      const isCurrent = Boolean(slot.currentVersionId?.equals(v._id));
+      const review = reviewByVersionId.get(v._id.toHexString());
+      let outcome: ChecklistVersionOutcome;
+      let reviewNoteAr: string | null = null;
+      let reviewedAt: string | null = null;
+      let reviewedByNameAr: string | null = null;
+      if (review) {
+        outcome = review.outcome;
+        reviewNoteAr = review.noteAr ?? null;
+        reviewedAt = review.createdAt.toISOString();
+        reviewedByNameAr = populatedUploaderName(review.reviewedById);
+      } else if (
+        slot.approvedVersionId?.equals(v._id) ||
+        (isCurrent && slot.status === CHECKLIST_STATUSES.APPROVED)
+      ) {
+        // Pre-history approvals: derive from the slot's approved marker.
+        outcome = CHECKLIST_VERSION_OUTCOMES.APPROVED;
+      } else if (
+        isCurrent &&
+        slot.status === CHECKLIST_STATUSES.NEEDS_MODIFICATION
+      ) {
+        outcome = CHECKLIST_VERSION_OUTCOMES.MODIFICATION_REQUESTED;
+        reviewNoteAr = slot.reviewNoteAr ?? null;
+        reviewedAt = slot.reviewNoteAt
+          ? slot.reviewNoteAt.toISOString()
+          : null;
+        reviewedByNameAr = liveReviewerName;
+      } else if (isCurrent) {
+        outcome = CHECKLIST_VERSION_OUTCOMES.WAITING_REVIEW;
+      } else {
+        outcome = CHECKLIST_VERSION_OUTCOMES.SUPERSEDED;
+      }
+      return {
+        id: v._id.toHexString(),
+        versionNumber: v.versionNumber,
+        originalFilename: v.originalFilename,
+        fileFormat: v.fileFormat as ChecklistFileFormat,
+        byteSize: v.byteSize,
+        uploadedAt: v.createdAt.toISOString(),
+        uploadedByNameAr: populatedUploaderName(v.uploadedById),
+        uploadNoteAr: v.uploadNoteAr ?? null,
+        isCurrent,
+        outcome,
+        reviewNoteAr,
+        reviewedAt,
+        reviewedByNameAr,
+      };
+    });
   }
 
   /**
@@ -1604,5 +1824,488 @@ export class ChecklistService {
       params.versionNumber,
     );
     await respondWithVersionFile(version, params.res);
+  }
+
+  // ---- Centre edits checklist items (core round 2026-12-19) ----
+
+  static async listItemsForFaculty(
+    facultyId: Types.ObjectId,
+  ): Promise<ChecklistItemDto[]> {
+    const items = await ensureChecklistItemDefinitions(facultyId);
+    const slots = await ChecklistSlotModel.find({
+      facultyId,
+      countedInPercentage: true,
+    })
+      .select('itemKey status currentVersionId isActive')
+      .lean<ChecklistSlotRaw[]>();
+    return items.map((item) => {
+      const own = slots.filter((slot) => slot.itemKey === item.itemKey);
+      const relevant = item.isActive
+        ? own.filter((slot) => slot.isActive)
+        : own;
+      return {
+        id: item._id.toHexString(),
+        facultyId: facultyId.toHexString(),
+        itemKey: item.itemKey,
+        titleAr: item.titleAr,
+        itemType: item.itemType as ChecklistItemType,
+        years: [...item.years],
+        fileKind: item.fileKind as 'document' | 'video',
+        groupNumber: item.groupNumber,
+        isActive: item.isActive,
+        isTemplate: item.isTemplate,
+        slotCount: relevant.length,
+        approvedSlotCount: relevant.filter(
+          (slot) => slot.status === CHECKLIST_STATUSES.APPROVED,
+        ).length,
+        filedSlotCount: relevant.filter((slot) => slot.currentVersionId)
+          .length,
+      };
+    });
+  }
+
+  private static normalizeItemTitle(titleAr: string): string {
+    return titleAr.trim().replace(/\s+/g, ' ').toLocaleLowerCase('ar-EG');
+  }
+
+  private static async targetFaculties(
+    scope: ChecklistItemScope,
+    facultyId: Types.ObjectId,
+  ): Promise<Array<FacultyRaw & { _id: Types.ObjectId }>> {
+    if (scope !== 'all') {
+      const faculty = await FacultyModel.findById(facultyId).lean<
+        FacultyRaw & { _id: Types.ObjectId }
+      >();
+      return faculty ? [faculty] : [];
+    }
+    return FacultyModel.find({ isActive: true })
+      .sort({ nameAr: 1 })
+      .lean<Array<FacultyRaw & { _id: Types.ObjectId }>>();
+  }
+
+  private static itemEditJobs(params: {
+    actor: AuthenticatedActor;
+    req: Request;
+    action: string;
+    summaryAr: string;
+    itemId: Types.ObjectId;
+    facultyId: Types.ObjectId;
+    itemTitleAr: string;
+    changeAr: string;
+    scope: ChecklistItemScope;
+    beforeState: Record<string, unknown> | null;
+    afterState: Record<string, unknown> | null;
+  }): OutboxJobInput[] {
+    return [
+      auditOutboxJob({
+        actor: toAuditActor(params.actor),
+        action: params.action,
+        summaryAr: params.summaryAr,
+        entityType: POLYMORPHIC_ENTITY_TYPES.CHECKLIST_ITEM,
+        entityId: params.itemId,
+        facultyId: params.facultyId,
+        beforeState: params.beforeState,
+        afterState: { ...params.afterState, scope: params.scope },
+        req: params.req,
+      }),
+      {
+        kind: 'notify-checklist-items-changed',
+        payload: {
+          itemId: params.itemId.toHexString(),
+          facultyId: params.facultyId.toHexString(),
+          itemTitleAr: params.itemTitleAr,
+          changeAr: params.changeAr,
+        },
+      },
+    ];
+  }
+
+  static async addItem(params: {
+    actor: AuthenticatedActor;
+    facultyId: string;
+    input: AddChecklistItemInput;
+    req: Request;
+  }): Promise<ChecklistItemEditResultDto> {
+    assertCanEditChecklistItems(params.actor);
+    const homeFaculty = await loadFacultyOr404(params.facultyId);
+    const { input } = params;
+    const titleAr = input.titleAr.trim().replace(/\s+/g, ' ');
+    const years =
+      input.itemType === CHECKLIST_ITEM_TYPES.YEARLY
+        ? [...new Set((input.years ?? defaultChecklistYears()).map((y) => y.trim()))]
+        : [];
+    if (input.itemType === CHECKLIST_ITEM_TYPES.YEARLY && years.length === 0) {
+      throw new AppError({
+        statusCode: 400,
+        code: API_ERROR_CODES.VALIDATION_ERROR,
+        messageAr: 'لازم سنة واحدة على الأقل للبند السنوي.',
+      });
+    }
+    // One shared key across faculties so later all-faculties edits match.
+    const itemKey = `custom-${randomUUID().slice(0, 12)}`;
+    const faculties = await ChecklistService.targetFaculties(
+      input.scope,
+      homeFaculty._id,
+    );
+    const results: ChecklistItemEditResultDto['results'] = [];
+    const jobs: OutboxJobInput[] = [];
+
+    for (const faculty of faculties) {
+      const items = await ensureChecklistItemDefinitions(faculty._id);
+      const duplicate = items.find(
+        (item) =>
+          ChecklistService.normalizeItemTitle(item.titleAr) ===
+          ChecklistService.normalizeItemTitle(titleAr),
+      );
+      if (duplicate) {
+        results.push({
+          facultyId: faculty._id.toHexString(),
+          facultyNameAr: faculty.nameAr,
+          status: 'skipped',
+          messageAr: duplicate.isActive
+            ? 'البند موجود بالفعل عند الكلية دي، فما اتضافش تاني.'
+            : 'البند موجود لكن محذوف عند الكلية دي؛ استرجعه بدل ما تضيفه من جديد عشان ملفاته القديمة ترجع معاه.',
+          slotCount: 0,
+        });
+        continue;
+      }
+      const groupNumber =
+        items.reduce((max, item) => Math.max(max, item.groupNumber), 13) + 1;
+      const created = await ChecklistItemModel.create({
+        facultyId: faculty._id,
+        itemKey,
+        titleAr,
+        itemType: input.itemType,
+        years,
+        fileKind: 'document',
+        groupNumber,
+        sortOrder: groupNumber * 100,
+        isActive: true,
+        isTemplate: false,
+      });
+      await ensureChecklistSlotsForFaculty(faculty._id);
+      const slotCount = await ChecklistSlotModel.countDocuments({
+        facultyId: faculty._id,
+        itemKey,
+        isActive: true,
+      });
+      results.push({
+        facultyId: faculty._id.toHexString(),
+        facultyNameAr: faculty.nameAr,
+        status: 'done',
+        messageAr:
+          slotCount === 0
+            ? 'اتضاف البند؛ لسه ما عندوش خانات لأن الكلية ما عندهاش برامج نشطة، وأول ما يتضاف برنامج هتظهر خانته.'
+            : `اتضاف البند بـ${slotCount} خانة جديدة في النسبة.`,
+        slotCount,
+      });
+      jobs.push(
+        ...ChecklistService.itemEditJobs({
+          actor: params.actor,
+          req: params.req,
+          action: 'CHECKLIST_ITEM_ADDED',
+          summaryAr: `أضاف المركز بند «${titleAr}» لملف ${faculty.nameAr}${input.scope === 'all' ? ' (ضمن إضافة لكل الكليات)' : ''}.`,
+          itemId: created._id,
+          facultyId: faculty._id,
+          itemTitleAr: titleAr,
+          changeAr: 'اتضاف بند جديد لملف كليتكم',
+          scope: input.scope,
+          beforeState: null,
+          afterState: { titleAr, itemType: input.itemType, years, slotCount },
+        }),
+      );
+    }
+    await enqueueOutboxJobs(jobs);
+    return { action: 'added', scope: input.scope, titleAr, results };
+  }
+
+  private static async loadItemOr404(
+    itemId: string,
+  ): Promise<ChecklistItemDocument> {
+    if (!mongoose.isValidObjectId(itemId)) {
+      throw new AppError({
+        statusCode: 404,
+        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+        messageAr: 'البند المطلوب غير موجود.',
+      });
+    }
+    const item = await ChecklistItemModel.findById(itemId);
+    if (!item) {
+      throw new AppError({
+        statusCode: 404,
+        code: API_ERROR_CODES.RESOURCE_NOT_FOUND,
+        messageAr: 'البند المطلوب غير موجود.',
+      });
+    }
+    return item;
+  }
+
+  private static async matchingItems(
+    source: ChecklistItemDocument,
+    scope: ChecklistItemScope,
+  ): Promise<{
+    items: ChecklistItemDocument[];
+    facultyById: Map<string, FacultyRaw & { _id: Types.ObjectId }>;
+  }> {
+    const faculties = await ChecklistService.targetFaculties(
+      scope,
+      source.facultyId,
+    );
+    const facultyById = new Map(
+      faculties.map((f) => [f._id.toHexString(), f]),
+    );
+    // Make sure every target faculty has definitions before matching, so
+    // an all-faculties edit reaches faculties never opened since upgrade.
+    for (const faculty of faculties) {
+      await ensureChecklistItemDefinitions(faculty._id);
+    }
+    const items = await ChecklistItemModel.find({
+      itemKey: source.itemKey,
+      facultyId: { $in: faculties.map((f) => f._id) },
+    }).sort({ sortOrder: 1 });
+    return { items, facultyById };
+  }
+
+  static async renameItem(params: {
+    actor: AuthenticatedActor;
+    itemId: string;
+    titleAr: string;
+    scope: ChecklistItemScope;
+    req: Request;
+  }): Promise<ChecklistItemEditResultDto> {
+    assertCanEditChecklistItems(params.actor);
+    const source = await ChecklistService.loadItemOr404(params.itemId);
+    const titleAr = params.titleAr.trim().replace(/\s+/g, ' ');
+    const { items, facultyById } = await ChecklistService.matchingItems(
+      source,
+      params.scope,
+    );
+    const results: ChecklistItemEditResultDto['results'] = [];
+    const jobs: OutboxJobInput[] = [];
+
+    for (const item of items) {
+      const faculty = facultyById.get(item.facultyId.toHexString());
+      const facultyNameAr = faculty?.nameAr ?? 'الكلية';
+      if (item.titleAr === titleAr) {
+        results.push({
+          facultyId: item.facultyId.toHexString(),
+          facultyNameAr,
+          status: 'skipped',
+          messageAr: 'الاسم هو نفسه الحالي، فما اتغيرش حاجة.',
+          slotCount: 0,
+        });
+        continue;
+      }
+      const siblings = await ChecklistItemModel.find({
+        facultyId: item.facultyId,
+        _id: { $ne: item._id },
+        isActive: true,
+      })
+        .select('titleAr')
+        .lean<Array<{ titleAr: string }>>();
+      const duplicate = siblings.some(
+        (row) =>
+          ChecklistService.normalizeItemTitle(row.titleAr) ===
+          ChecklistService.normalizeItemTitle(titleAr),
+      );
+      if (duplicate) {
+        results.push({
+          facultyId: item.facultyId.toHexString(),
+          facultyNameAr,
+          status: 'skipped',
+          messageAr: 'في بند تاني بنفس الاسم عند الكلية دي، فما اتغيرش الاسم عندها.',
+          slotCount: 0,
+        });
+        continue;
+      }
+      const beforeTitleAr = item.titleAr;
+      item.titleAr = titleAr;
+      await item.save();
+      // Slot labels follow the definition; year/program sub-labels stay.
+      await ChecklistSlotModel.updateMany(
+        { facultyId: item.facultyId, itemKey: item.itemKey },
+        { $set: { groupTitleAr: titleAr } },
+      );
+      await ChecklistSlotModel.updateMany(
+        { facultyId: item.facultyId, itemKey: item.itemKey, subKey: '' },
+        { $set: { titleAr } },
+      );
+      const slotCount = await ChecklistSlotModel.countDocuments({
+        facultyId: item.facultyId,
+        itemKey: item.itemKey,
+        isActive: true,
+      });
+      results.push({
+        facultyId: item.facultyId.toHexString(),
+        facultyNameAr,
+        status: 'done',
+        messageAr: `اتغير اسم البند من «${beforeTitleAr}» لـ«${titleAr}».`,
+        slotCount,
+      });
+      jobs.push(
+        ...ChecklistService.itemEditJobs({
+          actor: params.actor,
+          req: params.req,
+          action: 'CHECKLIST_ITEM_RENAMED',
+          summaryAr: `غيّر المركز اسم بند «${beforeTitleAr}» لـ«${titleAr}» في ملف ${facultyNameAr}${params.scope === 'all' ? ' (ضمن تعديل لكل الكليات)' : ''}.`,
+          itemId: item._id,
+          facultyId: item.facultyId,
+          itemTitleAr: titleAr,
+          changeAr: `اتغير اسم بند «${beforeTitleAr}» في ملف كليتكم`,
+          scope: params.scope,
+          beforeState: { titleAr: beforeTitleAr },
+          afterState: { titleAr },
+        }),
+      );
+    }
+    await enqueueOutboxJobs(jobs);
+    return { action: 'renamed', scope: params.scope, titleAr, results };
+  }
+
+  static async removeItem(params: {
+    actor: AuthenticatedActor;
+    itemId: string;
+    scope: ChecklistItemScope;
+    req: Request;
+  }): Promise<ChecklistItemEditResultDto> {
+    assertCanEditChecklistItems(params.actor);
+    const source = await ChecklistService.loadItemOr404(params.itemId);
+    const { items, facultyById } = await ChecklistService.matchingItems(
+      source,
+      params.scope,
+    );
+    const results: ChecklistItemEditResultDto['results'] = [];
+    const jobs: OutboxJobInput[] = [];
+
+    for (const item of items) {
+      const faculty = facultyById.get(item.facultyId.toHexString());
+      const facultyNameAr = faculty?.nameAr ?? 'الكلية';
+      if (!item.isActive) {
+        results.push({
+          facultyId: item.facultyId.toHexString(),
+          facultyNameAr,
+          status: 'skipped',
+          messageAr: 'البند محذوف بالفعل عند الكلية دي.',
+          slotCount: 0,
+        });
+        continue;
+      }
+      const slotCount = await ChecklistSlotModel.countDocuments({
+        facultyId: item.facultyId,
+        itemKey: item.itemKey,
+        isActive: true,
+      });
+      item.isActive = false;
+      item.removedAt = new Date();
+      item.removedById = params.actor.objectId;
+      await item.save();
+      // Soft remove: slots leave the list and the percentage, but every
+      // file, version, status and note stays for a later restore.
+      await ChecklistSlotModel.updateMany(
+        { facultyId: item.facultyId, itemKey: item.itemKey },
+        { $set: { isActive: false } },
+      );
+      results.push({
+        facultyId: item.facultyId.toHexString(),
+        facultyNameAr,
+        status: 'done',
+        messageAr: `اتحذف البند وخرج ${slotCount} خانة من النسبة؛ الملفات محفوظة وتقدر تسترجعه في أي وقت.`,
+        slotCount,
+      });
+      jobs.push(
+        ...ChecklistService.itemEditJobs({
+          actor: params.actor,
+          req: params.req,
+          action: 'CHECKLIST_ITEM_REMOVED',
+          summaryAr: `حذف المركز بند «${item.titleAr}» من ملف ${facultyNameAr}${params.scope === 'all' ? ' (ضمن حذف من كل الكليات)' : ''}؛ الملفات محفوظة وقابلة للاسترجاع.`,
+          itemId: item._id,
+          facultyId: item.facultyId,
+          itemTitleAr: item.titleAr,
+          changeAr: 'اتحذف بند من ملف كليتكم',
+          scope: params.scope,
+          beforeState: { titleAr: item.titleAr, isActive: true, slotCount },
+          afterState: { titleAr: item.titleAr, isActive: false },
+        }),
+      );
+    }
+    await enqueueOutboxJobs(jobs);
+    return {
+      action: 'removed',
+      scope: params.scope,
+      titleAr: source.titleAr,
+      results,
+    };
+  }
+
+  static async restoreItem(params: {
+    actor: AuthenticatedActor;
+    itemId: string;
+    scope: ChecklistItemScope;
+    req: Request;
+  }): Promise<ChecklistItemEditResultDto> {
+    assertCanEditChecklistItems(params.actor);
+    const source = await ChecklistService.loadItemOr404(params.itemId);
+    const { items, facultyById } = await ChecklistService.matchingItems(
+      source,
+      params.scope,
+    );
+    const results: ChecklistItemEditResultDto['results'] = [];
+    const jobs: OutboxJobInput[] = [];
+
+    for (const item of items) {
+      const faculty = facultyById.get(item.facultyId.toHexString());
+      const facultyNameAr = faculty?.nameAr ?? 'الكلية';
+      if (item.isActive) {
+        results.push({
+          facultyId: item.facultyId.toHexString(),
+          facultyNameAr,
+          status: 'skipped',
+          messageAr: 'البند موجود بالفعل عند الكلية دي.',
+          slotCount: 0,
+        });
+        continue;
+      }
+      item.isActive = true;
+      item.removedAt = null;
+      item.removedById = null;
+      await item.save();
+      // Sync reactivates the preserved slots (files/statuses intact) and
+      // creates any slot that appeared meanwhile (e.g. a new program).
+      await ensureChecklistSlotsForFaculty(item.facultyId);
+      const slotCount = await ChecklistSlotModel.countDocuments({
+        facultyId: item.facultyId,
+        itemKey: item.itemKey,
+        isActive: true,
+      });
+      results.push({
+        facultyId: item.facultyId.toHexString(),
+        facultyNameAr,
+        status: 'done',
+        messageAr: `رجع البند بـ${slotCount} خانة بملفاتها وحالاتها زي ما كانت.`,
+        slotCount,
+      });
+      jobs.push(
+        ...ChecklistService.itemEditJobs({
+          actor: params.actor,
+          req: params.req,
+          action: 'CHECKLIST_ITEM_RESTORED',
+          summaryAr: `استرجع المركز بند «${item.titleAr}» في ملف ${facultyNameAr}${params.scope === 'all' ? ' (ضمن استرجاع لكل الكليات)' : ''}.`,
+          itemId: item._id,
+          facultyId: item.facultyId,
+          itemTitleAr: item.titleAr,
+          changeAr: 'رجع بند محذوف لملف كليتكم',
+          scope: params.scope,
+          beforeState: { titleAr: item.titleAr, isActive: false },
+          afterState: { titleAr: item.titleAr, isActive: true, slotCount },
+        }),
+      );
+    }
+    await enqueueOutboxJobs(jobs);
+    return {
+      action: 'restored',
+      scope: params.scope,
+      titleAr: source.titleAr,
+      results,
+    };
   }
 }

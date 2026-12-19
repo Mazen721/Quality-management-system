@@ -191,6 +191,97 @@ export const checklistSlotIdParamSchema = z.object({
   slotId: objectIdSchema,
 });
 
+export const checklistItemIdParamSchema = z.object({
+  itemId: objectIdSchema,
+});
+
+/** Centre-editable checklist item shapes (2026-12-19 core round). */
+export const CHECKLIST_ITEM_TYPES = {
+  SINGLE: 'single',
+  YEARLY: 'yearly',
+  PROGRAM: 'program',
+} as const;
+
+export type ChecklistItemType =
+  (typeof CHECKLIST_ITEM_TYPES)[keyof typeof CHECKLIST_ITEM_TYPES];
+
+export const CHECKLIST_ITEM_TYPE_VALUES = [
+  CHECKLIST_ITEM_TYPES.SINGLE,
+  CHECKLIST_ITEM_TYPES.YEARLY,
+  CHECKLIST_ITEM_TYPES.PROGRAM,
+] as const;
+
+export const CHECKLIST_ITEM_TYPE_LABELS_AR: Record<ChecklistItemType, string> = {
+  [CHECKLIST_ITEM_TYPES.SINGLE]: 'ملف واحد',
+  [CHECKLIST_ITEM_TYPES.YEARLY]: 'ملف لكل سنة',
+  [CHECKLIST_ITEM_TYPES.PROGRAM]: 'ملف لكل برنامج',
+};
+
+/** Apply an item edit to the open faculty only, or to every faculty. */
+export const CHECKLIST_ITEM_SCOPES = {
+  FACULTY: 'faculty',
+  ALL: 'all',
+} as const;
+
+export type ChecklistItemScope =
+  (typeof CHECKLIST_ITEM_SCOPES)[keyof typeof CHECKLIST_ITEM_SCOPES];
+
+const checklistItemTitleSchema = z
+  .string({ required_error: 'لازم تكتب اسم البند.' })
+  .trim()
+  .min(2, 'اسم البند قصير جداً؛ اكتبه بوضوح.')
+  .max(200, 'اسم البند طويل جداً (الحد الأقصى 200 حرف).');
+
+const checklistItemScopeSchema = z.enum(
+  [CHECKLIST_ITEM_SCOPES.FACULTY, CHECKLIST_ITEM_SCOPES.ALL],
+  { required_error: 'اختار تطبيق التعديل على الكلية دي بس ولا كل الكليات.' },
+);
+
+export const addChecklistItemSchema = z.object({
+  titleAr: checklistItemTitleSchema,
+  itemType: z.enum(CHECKLIST_ITEM_TYPE_VALUES, {
+    required_error: 'اختار نوع البند: ملف واحد، ولا ملف لكل سنة، ولا ملف لكل برنامج.',
+  }),
+  /** Yearly items only; defaults to the last 3 years when omitted. */
+  years: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(4, 'اسم السنة قصير جداً.')
+        .max(20, 'اسم السنة طويل جداً.'),
+    )
+    .min(1, 'لازم سنة واحدة على الأقل للبند السنوي.')
+    .max(10, 'عدد السنوات كبير جداً (الحد الأقصى 10).')
+    .optional(),
+  scope: checklistItemScopeSchema,
+});
+
+export type AddChecklistItemInput = z.infer<typeof addChecklistItemSchema>;
+
+export const renameChecklistItemSchema = z.object({
+  titleAr: checklistItemTitleSchema,
+  scope: checklistItemScopeSchema,
+});
+
+export type RenameChecklistItemInput = z.infer<
+  typeof renameChecklistItemSchema
+>;
+
+export const checklistItemScopeInputSchema = z.object({
+  scope: checklistItemScopeSchema,
+});
+
+export type ChecklistItemScopeInput = z.infer<
+  typeof checklistItemScopeInputSchema
+>;
+
+/** Default year labels for a new yearly item: the last 3 years. */
+export function defaultChecklistYears(now = new Date()): string[] {
+  const year = now.getFullYear();
+  return [String(year - 2), String(year - 1), String(year)];
+}
+
 export const requestModificationSchema = z.object({
   noteAr: z
     .string({ required_error: 'لازم تكتب ملاحظة التعديل عشان الكلية تعرف المطلوب.' })
@@ -292,7 +383,8 @@ export interface ChecklistSlotDto {
   id: string;
   facultyId: string | null;
   programId: string | null;
-  itemKey: ChecklistItemKey;
+  /** Template key, or a centre-created custom key. */
+  itemKey: string;
   subKey: string;
   groupNumber: number;
   groupTitleAr: string;
@@ -316,7 +408,28 @@ export interface ChecklistSlotDto {
   } | null;
   reviewNoteAr: string | null;
   reviewNoteAt: string | null;
+  /** How many uploaded versions this slot has (0 = never uploaded). */
+  versionCount: number;
   updatedAt: string;
+}
+
+export interface ChecklistItemDto {
+  id: string;
+  facultyId: string;
+  itemKey: string;
+  titleAr: string;
+  itemType: ChecklistItemType;
+  years: string[];
+  fileKind: 'document' | 'video';
+  groupNumber: number;
+  /** False = removed by the centre (files preserved, restorable). */
+  isActive: boolean;
+  isTemplate: boolean;
+  /** Slots this item currently expands to (preserved slots when removed). */
+  slotCount: number;
+  approvedSlotCount: number;
+  /** Preserved slots that already have an uploaded file. */
+  filedSlotCount: number;
 }
 
 export interface ChecklistFacultyPageDto {
@@ -325,15 +438,60 @@ export interface ChecklistFacultyPageDto {
   counts: ChecklistCountsDto;
   /** Slots in display order, university plan first. */
   slots: ChecklistSlotDto[];
+  /** Item definitions incl. removed ones; only for centre/system admin. */
+  items: ChecklistItemDto[];
   /** What the current actor may do on this page. */
   permissions: {
     canUpload: boolean;
     canReview: boolean;
     canUploadUniversityPlan: boolean;
+    canEditItems: boolean;
   };
 }
 
+export interface ChecklistItemEditResultDto {
+  action: 'added' | 'renamed' | 'removed' | 'restored';
+  scope: ChecklistItemScope;
+  titleAr: string;
+  results: Array<{
+    facultyId: string;
+    facultyNameAr: string;
+    status: 'done' | 'skipped';
+    messageAr: string;
+    slotCount: number;
+  }>;
+}
+
+/** What happened to one uploaded version. */
+export const CHECKLIST_VERSION_OUTCOMES = {
+  APPROVED: 'APPROVED',
+  MODIFICATION_REQUESTED: 'MODIFICATION_REQUESTED',
+  WAITING_REVIEW: 'WAITING_REVIEW',
+  SUPERSEDED: 'SUPERSEDED',
+} as const;
+
+export type ChecklistVersionOutcome =
+  (typeof CHECKLIST_VERSION_OUTCOMES)[keyof typeof CHECKLIST_VERSION_OUTCOMES];
+
+export const CHECKLIST_VERSION_OUTCOME_VALUES = [
+  CHECKLIST_VERSION_OUTCOMES.APPROVED,
+  CHECKLIST_VERSION_OUTCOMES.MODIFICATION_REQUESTED,
+  CHECKLIST_VERSION_OUTCOMES.WAITING_REVIEW,
+  CHECKLIST_VERSION_OUTCOMES.SUPERSEDED,
+] as const;
+
+export const CHECKLIST_VERSION_OUTCOME_LABELS_AR: Record<
+  ChecklistVersionOutcome,
+  string
+> = {
+  [CHECKLIST_VERSION_OUTCOMES.APPROVED]: 'اتعتمدت',
+  [CHECKLIST_VERSION_OUTCOMES.MODIFICATION_REQUESTED]: 'اتطلب تعديلها',
+  [CHECKLIST_VERSION_OUTCOMES.WAITING_REVIEW]: 'مستنية المراجعة',
+  [CHECKLIST_VERSION_OUTCOMES.SUPERSEDED]: 'نسخة قديمة اتبدلت',
+};
+
 export interface ChecklistVersionDto {
+  id: string;
   versionNumber: number;
   originalFilename: string;
   fileFormat: ChecklistFileFormat;
@@ -342,4 +500,9 @@ export interface ChecklistVersionDto {
   uploadedByNameAr: string | null;
   uploadNoteAr: string | null;
   isCurrent: boolean;
+  outcome: ChecklistVersionOutcome;
+  /** Centre note recorded on this version, when there is one. */
+  reviewNoteAr: string | null;
+  reviewedAt: string | null;
+  reviewedByNameAr: string | null;
 }

@@ -178,6 +178,7 @@ describe('002 checklist: sync, percentages, permissions, in-item review', () => 
       canUpload: true,
       canReview: false,
       canUploadUniversityPlan: false,
+      canEditItems: false,
     });
     const slot = slotByKey(page, 'self-study');
     expect(slot.status).toBe(CHECKLIST_STATUSES.MISSING);
@@ -328,6 +329,7 @@ describe('002 checklist: sync, percentages, permissions, in-item review', () => 
       canUpload: false,
       canReview: false,
       canUploadUniversityPlan: false,
+      canEditItems: false,
     });
     const reviewerApprove = await request(app)
       .post(`/api/checklist/slots/${slot.id}/approve`)
